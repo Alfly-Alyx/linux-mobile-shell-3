@@ -1,0 +1,627 @@
+#!/bin/sh
+# bascule-bureau : change le bureau (session) lancé par défaut sur un Linux mobile.
+# Indépendant de tout bureau : ne dépend ni de GNOME Shell, ni de Phosh, ni de Plasma.
+#
+#   bascule-bureau liste                    bureaux installés (id, type, nom)
+#   bascule-bureau actuel                   bureau lancé par défaut
+#   bascule-bureau gestionnaire             gestionnaire de connexion détecté
+#   bascule-bureau choisir <id|nom> [--maintenant]   (root) change le bureau par défaut
+#   bascule-bureau retour [--maintenant]    (root) revient au bureau précédent
+#   bascule-bureau relancer                 (root) relance l'écran (ferme les applis ouvertes)
+#   bascule-bureau echec                    dernier retour automatique (bureau qui n'a pas démarré)
+#
+# Avec --maintenant, si le nouveau bureau ne s'ouvre pas dans les 90 s, le bureau
+# précédent est remis automatiquement.
+#
+# Option globale : --utilisateur <nom> (sinon : utilisateur de connexion automatique,
+# puis celui qui a lancé la commande via pkexec ou sudo).
+set -u
+umask 022
+
+VERSION=0.2.1
+ETAT_DIR=/var/lib/bascule-bureau
+DIRS_SESSIONS="/usr/local/share/wayland-sessions /usr/share/wayland-sessions /usr/local/share/xsessions /usr/share/xsessions"
+
+MOI=$(command -v -- "$0" 2>/dev/null || echo "$0")
+case $MOI in /*) ;; *) MOI=$(readlink -f "$MOI") ;; esac
+
+die() { printf 'bascule-bureau : %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*" >&2; }
+
+# ---------- sessions installées ----------
+
+# Lit une clé d'un fichier .desktop (section [Desktop Entry] uniquement).
+cle_desktop() { # fichier cle
+    awk -v k="$2" '
+        /^\[/ { dans = ($0 == "[Desktop Entry]"); next }
+        dans && index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }
+    ' "$1"
+}
+
+nom_session() { # fichier
+    n=""
+    for l in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+        l=${l%%.*}
+        [ -n "$l" ] || continue
+        n=$(cle_desktop "$1" "Name[$l]"); [ -n "$n" ] && break
+        n=$(cle_desktop "$1" "Name[${l%%_*}]"); [ -n "$n" ] && break
+    done
+    [ -n "$n" ] || n=$(cle_desktop "$1" Name)
+    [ -n "$n" ] || n=$(basename "$1" .desktop)
+    printf '%s' "$n"
+}
+
+session_utilisable() { # fichier
+    [ "$(cle_desktop "$1" Hidden)" = true ] && return 1
+    [ "$(cle_desktop "$1" NoDisplay)" = true ] && return 1
+    t=$(cle_desktop "$1" TryExec)
+    if [ -n "$t" ]; then
+        case $t in
+            /*) [ -x "$t" ] || return 1 ;;
+            *) command -v "$t" >/dev/null 2>&1 || return 1 ;;
+        esac
+    fi
+    return 0
+}
+
+# Une ligne par session : id<TAB>wayland|x11<TAB>nom<TAB>fichier ; un id n'apparaît qu'une fois.
+# Les alias (même type, même commande Exec, ex. gnome / gnome-wayland) sont fusionnés :
+# on garde l'id le plus court.
+lister_sessions() {
+    lister_sessions_brut | awk -F '\t' '
+        { cle = $2 SUBSEP $5
+          if (!(cle in garde)) { ordre[++n] = cle; garde[cle] = $0; lg[cle] = length($1) }
+          else if (length($1) < lg[cle]) { garde[cle] = $0; lg[cle] = length($1) } }
+        END { for (i = 1; i <= n; i++) { split(garde[ordre[i]], c, "\t"); print c[1] "\t" c[2] "\t" c[3] "\t" c[4] } }'
+}
+
+lister_sessions_brut() {
+    vus=" "
+    g_liste=$(gestionnaire)
+    for d in $DIRS_SESSIONS; do
+        [ -d "$d" ] || continue
+        case $d in *wayland*) type=wayland ;; *) type=x11 ;; esac
+        # phosh.service ne démarre pas de serveur X : seuls les bureaux Wayland peuvent s'ouvrir.
+        [ "$g_liste:$type" = phosh:x11 ] && continue
+        for f in "$d"/*.desktop; do
+            [ -f "$f" ] || continue
+            id=$(basename "$f" .desktop)
+            case "$vus" in *" $id "*) continue ;; esac
+            session_utilisable "$f" || continue
+            vus="$vus$id "
+            printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$type" "$(nom_session "$f")" "$f" "$(cle_desktop "$f" Exec)"
+        done
+    done
+}
+
+# Retrouve une session par id exact, puis par nom (sans casse).
+trouver_session() { # id|nom
+    ligne=$(lister_sessions_brut | awk -F '\t' -v q="$1" '$1 == q { print; exit }')
+    [ -n "$ligne" ] || ligne=$(lister_sessions_brut | awk -F '\t' -v q="$1" 'tolower($3) == tolower(q) { print; exit }')
+    printf '%s' "$ligne"
+}
+
+# ---------- gestionnaire de connexion ----------
+
+gestionnaire() {
+    if [ -L /etc/systemd/system/display-manager.service ]; then
+        u=$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)
+        case $u in
+            gdm|gdm3) echo gdm; return ;;
+            lightdm|sddm|greetd|tinydm) echo "$u"; return ;;
+            phosh) echo phosh; return ;;
+            *) echo "inconnu:$u"; return ;;
+        esac
+    fi
+    if [ -d /etc/runlevels ]; then # OpenRC (postmarketOS)
+        for s in tinydm gdm greetd lightdm sddm; do
+            for r in /etc/runlevels/*/"$s"; do
+                [ -e "$r" ] && { [ "$s" = gdm ] && echo gdm || echo "$s"; return; }
+            done
+        done
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        # Un GDM seulement installé (« static », « alias ») ne compte pas : il faut « enabled ».
+        for s in phosh gdm gdm3 lightdm sddm greetd; do
+            if [ "$(systemctl is-enabled "$s.service" 2>/dev/null)" = enabled ]; then
+                case $s in gdm3) echo gdm ;; *) echo "$s" ;; esac
+                return
+            fi
+        done
+    fi
+    echo aucun
+}
+
+fichier_gdm() {
+    for f in /etc/gdm3/daemon.conf /etc/gdm3/custom.conf /etc/gdm/custom.conf; do
+        [ -f "$f" ] && { echo "$f"; return; }
+    done
+}
+
+# Valeur d'une clé dans une section d'un fichier ini.
+cle_ini() { # fichier section cle
+    [ -f "$1" ] || return 0
+    awk -v s="[$2]" -v k="$3" '
+        /^[ \t]*\[/ { dans = ($0 == s); next }
+        dans {
+            l = $0; sub(/^[ \t]+/, "", l)
+            if (index(l, k) == 1) {
+                r = substr(l, length(k) + 1)
+                if (r !~ /^[ \t]*=/) next   # AutomaticLogin ne doit pas lire AutomaticLoginEnable
+                sub(/^[ \t]*=[ \t]*/, "", r); print r; exit
+            }
+        }
+    ' "$1"
+}
+
+utilisateur_auto() {
+    case $(gestionnaire) in
+        gdm)
+            f=$(fichier_gdm)
+            [ -n "$f" ] || return 0
+            [ "$(cle_ini "$f" daemon AutomaticLoginEnable | tr 'A-Z' 'a-z')" = true ] &&
+                cle_ini "$f" daemon AutomaticLogin
+            ;;
+        lightdm)
+            for f in /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/*.conf; do
+                v=$(cle_ini "$f" 'Seat:*' autologin-user); [ -n "$v" ] && u=$v
+            done
+            printf '%s' "${u:-}"
+            ;;
+        sddm)
+            for f in /etc/sddm.conf /etc/sddm.conf.d/*.conf; do
+                v=$(cle_ini "$f" Autologin User); [ -n "$v" ] && u=$v
+            done
+            printf '%s' "${u:-}"
+            ;;
+        phosh)
+            u=$(systemctl show -p User --value phosh.service 2>/dev/null)
+            [ -n "$u" ] && id -nu "$u" 2>/dev/null
+            ;;
+        greetd)
+            cle_ini /etc/greetd/config.toml initial_session user | tr -d '"'
+            ;;
+        tinydm)
+            # tinydm lance la session de l'utilisateur configuré dans /etc/conf.d/tinydm
+            v=$(sed -n 's/^[[:space:]]*autologin_user=["]*\([^"]*\)["]*/\1/p' /etc/conf.d/tinydm 2>/dev/null | tail -n 1)
+            printf '%s' "$v"
+            ;;
+    esac
+}
+
+UTILISATEUR=""
+utilisateur_cible() {
+    [ -n "$UTILISATEUR" ] && { echo "$UTILISATEUR"; return; }
+    u=$(utilisateur_auto)
+    [ -n "$u" ] || { [ -n "${PKEXEC_UID:-}" ] && u=$(id -nu "$PKEXEC_UID" 2>/dev/null); }
+    [ -n "$u" ] || u=${SUDO_USER:-}
+    [ -n "$u" ] || u=$(id -nu)
+    echo "$u"
+}
+
+# ---------- AccountsService (GDM, LightDM) ----------
+
+as_objet() { echo "/org/freedesktop/Accounts/User$(id -u "$1")"; }
+
+as_lire() { # utilisateur propriété
+    r=$(gdbus call --system -d org.freedesktop.Accounts -o "$(as_objet "$1")" \
+        -m org.freedesktop.DBus.Properties.Get org.freedesktop.Accounts.User "$2" 2>/dev/null) || return 1
+    printf '%s' "$r" | sed -n "s/^(<'\(.*\)'>,)\$/\1/p"
+}
+
+as_ecrire() { # utilisateur id type
+    ok=1
+    o=$(as_objet "$1")
+    gdbus call --system -d org.freedesktop.Accounts -o "$o" -m org.freedesktop.Accounts.User.SetSession "$2" >/dev/null 2>&1 && ok=0
+    gdbus call --system -d org.freedesktop.Accounts -o "$o" -m org.freedesktop.Accounts.User.SetXSession "$2" >/dev/null 2>&1 && ok=0
+    gdbus call --system -d org.freedesktop.Accounts -o "$o" -m org.freedesktop.Accounts.User.SetSessionType "$3" >/dev/null 2>&1 || true
+    if [ $ok -ne 0 ]; then
+        # Repli : écriture directe du fichier, puis relance du démon.
+        f=/var/lib/AccountsService/users/$1
+        mkdir -p /var/lib/AccountsService/users
+        [ -f "$f" ] || printf '[User]\nSystemAccount=false\n' > "$f"
+        for k in Session XSession; do
+            if grep -q "^$k=" "$f"; then sed -i "s/^$k=.*/$k=$2/" "$f"; else sed -i "/^\[User\]/a $k=$2" "$f"; fi
+        done
+        chmod 600 "$f"
+        systemctl try-restart accounts-daemon.service >/dev/null 2>&1 || true
+    fi
+    # Ancien mécanisme encore lu par certains gestionnaires.
+    h=$(getent passwd "$1" | cut -d: -f6)
+    if [ -n "$h" ] && [ -f "$h/.dmrc" ]; then
+        sed -i "s/^Session=.*/Session=$2/" "$h/.dmrc"
+    fi
+}
+
+as_actuel() { # utilisateur
+    v=$(as_lire "$1" Session)
+    [ -n "$v" ] || v=$(as_lire "$1" XSession)
+    if [ -z "$v" ] && [ -r "/var/lib/AccountsService/users/$1" ]; then
+        v=$(cle_ini "/var/lib/AccountsService/users/$1" User Session)
+        [ -n "$v" ] || v=$(cle_ini "/var/lib/AccountsService/users/$1" User XSession)
+    fi
+    printf '%s' "$v"
+}
+
+# ---------- par gestionnaire : lire / écrire ----------
+
+CONF_LIGHTDM=/etc/lightdm/lightdm.conf.d/90-bascule-bureau.conf
+CONF_SDDM=/etc/sddm.conf.d/90-bascule-bureau.conf
+
+# ---------- Phosh lancé directement par phosh.service (Librem 5) ----------
+# Le bureau choisi est lancé par le même service, grâce à un réglage ajouté dans /etc.
+# Retirer ce fichier suffit à retrouver Phosh. Rien de Phosh n'est modifié.
+
+# « zz » : lu en dernier, donc prioritaire sur un essai temporaire (essai-maquette.conf).
+REGLAGE_PHOSH=/etc/systemd/system/phosh.service.d/zz-bascule-bureau.conf
+LANCEUR_PHOSH=$ETAT_DIR/lancer-bureau
+FIN_PHOSH=$ETAT_DIR/fin-bureau
+DEBUT_PHOSH=$ETAT_DIR/debut-bureau
+
+# Entre deux bureaux, plus personne ne retient le bouton d'alimentation : un simple appui
+# éteindrait le téléphone (constaté sur Librem 5). On le retient 90 s, le temps de l'ouverture.
+TENIR_BOUTON='systemd-run --quiet --collect systemd-inhibit --what=handle-power-key --who=bascule-bureau --why=Changement-de-bureau --mode=block sleep 90'
+
+id_phosh() {
+    v=$(lister_sessions_brut | awk -F '\t' '$1 == "phosh" || $5 ~ /phosh-session/ { print $1; exit }')
+    echo "${v:-phosh}"
+}
+
+ecrire_phosh() { # id fichier
+    if [ "$1" = "$(id_phosh)" ]; then
+        rm -f "$REGLAGE_PHOSH"
+        rmdir "$(dirname "$REGLAGE_PHOSH")" 2>/dev/null || true
+        systemctl daemon-reload
+        ! systemctl show -p ExecStart phosh.service | grep -qF "$LANCEUR_PHOSH" || die "phosh.service garde l'ancien réglage."
+        return 0
+    fi
+    exe=$(cle_desktop "$2" Exec | sed 's/ *%[a-zA-Z]//g')
+    [ -n "$exe" ] || die "pas de ligne Exec dans $2."
+    noms=$(cle_desktop "$2" DesktopNames | sed 's/;*$//; s/;/:/g')
+    phosh=$(sed -n 's/^ExecStart=[-@:+!]*//p' "$(systemctl show -p FragmentPath --value phosh.service)" | tail -n 1)
+    mkdir -p "$ETAT_DIR" "$(dirname "$REGLAGE_PHOSH")"
+    # Si le bureau a été désinstallé, le lanceur ouvre Phosh au lieu d'un écran noir.
+    cat > "$LANCEUR_PHOSH" <<FIN
+#!/bin/bash -l
+# Écrit par bascule-bureau. Ouvre « $1 », ou Phosh si ce bureau n'est plus installé.
+if [ -f '$2' ] && /bin/sh '$ETAT_DIR/verifier-tryexec' '$2'; then
+    # Attend que l'écran de démarrage rende l'affichage, comme le fait phosh-session.
+    command -v plymouth >/dev/null 2>&1 && timeout 20 plymouth --wait
+    exec $exe
+fi
+export XDG_CURRENT_DESKTOP=Phosh:GNOME XDG_SESSION_DESKTOP=phosh
+exec ${phosh:-/usr/bin/phosh-session}
+FIN
+    cat > "$ETAT_DIR/verifier-tryexec" <<'FIN'
+t=$(sed -n 's/^TryExec=//p' "$1" | head -n 1)
+[ -z "$t" ] || command -v "$t" >/dev/null 2>&1
+FIN
+    # Deux fermetures de suite en moins d'une minute : le bureau ne tient pas, Phosh revient.
+    cat > "$FIN_PHOSH" <<FIN
+#!/bin/sh
+# Écrit par bascule-bureau, appelé à chaque fermeture du bureau lancé par phosh.service.
+[ "\$(systemctl is-system-running 2>/dev/null)" != stopping ] || exit 0
+$TENIR_BOUTON || true
+[ ! -e /run/bascule-bureau-arret ] || exit 0
+debut=\$(systemctl show -p ExecMainStartTimestampMonotonic --value phosh.service)
+duree=\$((\$(cut -d. -f1 /proc/uptime) - \${debut:-0} / 1000000))
+c=/run/bascule-bureau-echecs
+[ \$duree -lt 60 ] || { rm -f \$c; exit 0; }
+n=\$((\$(cat \$c 2>/dev/null || echo 0) + 1)); echo \$n > \$c
+[ \$n -ge 2 ] || exit 0
+rm -f \$c '$REGLAGE_PHOSH'
+echo "$1 s'est fermé deux fois de suite juste après son ouverture : retour automatique à Phosh." > '$ETAT_DIR/echec'
+logger -t bascule-bureau "$1 ne tient pas : retour à Phosh"
+systemctl daemon-reload
+systemd-run --quiet --collect --on-active=2 systemctl restart phosh.service
+FIN
+    # Au démarrage du téléphone, l'affichage est resté sur la console 1. Phosh passe lui-même sur
+    # la sienne, GNOME Shell non : l'écran resterait noir.
+    cat > "$DEBUT_PHOSH" <<'FIN'
+#!/bin/sh
+# Écrit par bascule-bureau : montre à l'écran la session ouverte par phosh.service.
+tty=$(systemctl show -p TTYPath --value phosh.service); tty=${tty#/dev/}
+[ -n "$tty" ] || exit 0
+i=0
+while [ $i -lt 60 ]; do
+    for s in $(loginctl list-sessions --no-legend | awk '{ print $1 }'); do
+        [ "$(loginctl show-session "$s" -p TTY --value 2>/dev/null)" = "$tty" ] || continue
+        case $(loginctl show-session "$s" -p State --value) in
+            active) exit 0 ;;
+            online) loginctl activate "$s" ;;
+        esac
+    done
+    sleep 0.5; i=$((i + 1))
+done
+FIN
+    chmod 755 "$LANCEUR_PHOSH" "$FIN_PHOSH" "$DEBUT_PHOSH"
+    chmod 644 "$ETAT_DIR/verifier-tryexec"
+    cat > "$REGLAGE_PHOSH" <<FIN
+# Écrit par bascule-bureau. Supprimer ce fichier rend Phosh au prochain démarrage.
+# bureau=$1
+[Service]
+Environment="XDG_CURRENT_DESKTOP=${noms:-$1}"
+Environment="XDG_SESSION_DESKTOP=$1"
+ExecStartPre=-+/bin/sh -c '$TENIR_BOUTON'
+# À part, jamais en ExecStartPost : il prendrait le terminal du bureau et le fermerait.
+ExecStartPre=-+/bin/sh -c 'systemd-run --quiet --collect $DEBUT_PHOSH'
+ExecStart=
+ExecStart=$LANCEUR_PHOSH
+ExecStopPost=+$FIN_PHOSH
+Restart=always
+RestartSec=2
+FIN
+    systemctl daemon-reload
+    if ! systemctl show -p ExecStart phosh.service | grep -qF "$LANCEUR_PHOSH"; then
+        rm -f "$REGLAGE_PHOSH"; systemctl daemon-reload
+        die "un autre réglage de phosh.service est prioritaire : rien n'est changé. Redémarre le téléphone, puis réessaie."
+    fi
+}
+
+# Ferme l'écran, attend que l'ancienne session soit vraiment finie, puis le rouvre.
+# Deux pièges constatés :
+# - une connexion SSH garde en vie l'ancienne gnome-session : le nouveau bureau la trouve et se ferme ;
+# - xdg-document-portal bloqué retarde de 90 s l'arrêt de dbus.service, qui ferme alors la
+#   nouvelle session ouverte entre-temps.
+relancer_ecran() {
+    n=$(utilisateur_cible); uid=$(id -u "$n")
+    ecran=display-manager.service; [ "$(gestionnaire)" = phosh ] && ecran=phosh.service
+    $TENIR_BOUTON || true
+    touch /run/bascule-bureau-arret; rm -f /run/bascule-bureau-echecs
+    systemctl stop "$ecran"
+    dans() { timeout 10 runuser -u "$n" -- env XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user "$@" 2>/dev/null; }
+    if [ -S "/run/user/$uid/systemd/private" ]; then
+        dans start --no-block gnome-session-shutdown.target --job-mode=replace-irreversibly || true
+        sleep 2; i=0
+        while [ $i -lt 50 ]; do
+            dans kill -s KILL xdg-document-portal.service || true
+            sleep 1; i=$((i + 1))
+            [ $i -lt 15 ] && pgrep -u "$uid" -x gnome-session-b >/dev/null 2>&1 && continue
+            dans list-jobs --no-legend | grep -qE 'dbus(-broker)?\.service' && continue
+            break
+        done
+    fi
+    rm -f /run/bascule-bureau-arret
+    systemctl reset-failed "$ecran" >/dev/null 2>&1 || true
+    systemctl start "$ecran"
+}
+
+actuel() {
+    u=$(utilisateur_cible)
+    id -u "$u" >/dev/null 2>&1 || die "utilisateur introuvable : $u"
+    case $(gestionnaire) in
+        gdm)
+            v=$(as_actuel "$u")
+            # Rien d'enregistré : GDM lance GNOME s'il existe, sinon la première session.
+            if [ -z "$v" ]; then
+                v=$(lister_sessions_brut | awk -F '\t' '$1 == "gnome" { print $1; exit }')
+                [ -n "$v" ] || v=$(lister_sessions | head -n 1 | cut -f1)
+            fi
+            printf '%s' "$v" ;;
+        lightdm)
+            v=$(cle_ini "$CONF_LIGHTDM" 'Seat:*' autologin-session)
+            [ -n "$v" ] || v=$(as_actuel "$u")
+            printf '%s' "$v" ;;
+        sddm)
+            v=""
+            for f in /etc/sddm.conf /etc/sddm.conf.d/*.conf; do
+                w=$(cle_ini "$f" Autologin Session); [ -n "$w" ] && v=$w
+            done
+            [ -n "$v" ] || v=$(cle_ini /var/lib/sddm/state.conf Last Session)
+            basename "${v:-}" .desktop ;;
+        phosh)
+            v=$(sed -n 's/^# bureau=//p' "$REGLAGE_PHOSH" 2>/dev/null)
+            [ -n "$v" ] || v=$(id_phosh)
+            printf '%s' "$v" ;;
+        tinydm)
+            f=$(readlink -f /var/lib/tinydm/default-session.desktop 2>/dev/null)
+            [ -n "$f" ] && basename "$f" .desktop ;;
+        greetd)
+            c=$(cle_ini /etc/greetd/config.toml initial_session command | sed 's/^"//; s/"$//')
+            [ -n "$c" ] || return 0
+            lister_sessions | while IFS="$(printf '\t')" read -r id type nom f; do
+                e=$(cle_desktop "$f" Exec)
+                case "$c" in *"$e"*) echo "$id"; break ;; esac
+            done ;;
+    esac
+}
+
+exiger_root() {
+    [ "$(id -u)" -eq 0 ] || die "cette action demande les droits administrateur (lance-la avec sudo, ou depuis l'appli « Changer de bureau »)."
+}
+
+ecrire() { # id type fichier
+    u=$(utilisateur_cible)
+    g=$(gestionnaire)
+    case $g in
+        gdm) as_ecrire "$u" "$1" "$2" ;;
+        lightdm)
+            mkdir -p "$(dirname "$CONF_LIGHTDM")"
+            printf '[Seat:*]\nuser-session=%s\nautologin-session=%s\n' "$1" "$1" > "$CONF_LIGHTDM"
+            as_ecrire "$u" "$1" "$2" ;;
+        sddm)
+            mkdir -p "$(dirname "$CONF_SDDM")"
+            printf '[Autologin]\nSession=%s.desktop\n' "$1" > "$CONF_SDDM"
+            if [ -f /var/lib/sddm/state.conf ]; then
+                sed -i "s|^Session=.*|Session=$3|" /var/lib/sddm/state.conf
+            fi ;;
+        tinydm)
+            if command -v tinydm-set-session >/dev/null 2>&1; then
+                tinydm-set-session -f -s "$3" || die "tinydm-set-session a échoué."
+            else
+                mkdir -p /var/lib/tinydm
+                ln -sfn "$3" /var/lib/tinydm/default-session.desktop
+            fi ;;
+        greetd)
+            f=/etc/greetd/config.toml
+            grep -q '^\[initial_session\]' "$f" ||
+                die "greetd sans connexion automatique : choisis le bureau directement sur l'écran de connexion."
+            e=$(cle_desktop "$3" Exec)
+            [ -n "$e" ] || die "pas de ligne Exec dans $3."
+            cp -p "$f" "$ETAT_DIR/greetd-config.toml.avant" 2>/dev/null || true
+            esc=$(printf '%s' "$e" | sed 's/[\\&|"]/\\&/g')
+            awk -v cmd="command = \"$esc\"" '
+                /^\[/ { dans = ($0 == "[initial_session]") }
+                dans && /^[ \t]*command[ \t]*=/ { print cmd; next }
+                { print }
+            ' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;
+        phosh)
+            ecrire_phosh "$1" "$3" ;;
+        *)
+            die "gestionnaire de connexion non pris en charge : $g" ;;
+    esac
+}
+
+relancer() {
+    exiger_root
+    info "Relance de l'écran : les applis ouvertes vont se fermer."
+    if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        # Hors de la session qui va être fermée.
+        systemd-run --quiet --collect --unit="bascule-bureau-relance-$$" \
+            "$MOI" --utilisateur "$(utilisateur_cible)" relancer-ecran
+    else
+        g=$(gestionnaire)
+        [ "$g" = gdm ] && [ -x /etc/init.d/gdm3 ] && g=gdm3
+        # Détaché, pour survivre à la fermeture de la session qui a lancé la commande.
+        if command -v setsid >/dev/null 2>&1; then
+            setsid sh -c "sleep 1; rc-service $g restart" >/dev/null 2>&1 < /dev/null &
+        else
+            nohup sh -c "sleep 1; rc-service $g restart" >/dev/null 2>&1 < /dev/null &
+        fi
+    fi
+}
+
+choisir() { # id|nom [--maintenant]
+    exiger_root
+    [ $# -ge 1 ] || die "précise le bureau : bascule-bureau choisir <id>   (voir bascule-bureau liste)"
+    ligne=$(trouver_session "$1")
+    [ -n "$ligne" ] || die "bureau introuvable : $1   (voir bascule-bureau liste)"
+    id=$(printf '%s' "$ligne" | cut -f1)
+    type=$(printf '%s' "$ligne" | cut -f2)
+    nom=$(printf '%s' "$ligne" | cut -f3)
+    f=$(printf '%s' "$ligne" | cut -f4)
+    u=$(utilisateur_cible)
+    id -u "$u" >/dev/null 2>&1 || die "utilisateur introuvable : $u"
+    avant=$(actuel)
+    mkdir -p "$ETAT_DIR"
+    if [ -n "$avant" ] && [ "$avant" != "$id" ] && [ -z "${BB_SANS_PRECEDENT:-}" ]; then
+        printf '%s\n' "$avant" > "$ETAT_DIR/precedent"
+    fi
+    rm -f "$ETAT_DIR/echec"
+    ecrire "$id" "$type" "$f"
+    apres=$(actuel)
+    if [ "$apres" != "$id" ]; then
+        die "le changement n'a pas pris (bureau lu après coup : ${apres:-aucun})."
+    fi
+    printf '%s\n' "$id" > "$ETAT_DIR/actuel"
+    info "Bureau par défaut : $nom ($id) pour $(utilisateur_cible)."
+    if [ "${2:-}" = --maintenant ]; then
+        anciennes=$(sessions_graphiques "$u" | tr '\n' ' ')
+        # La surveillance part en premier : la relance peut fermer ce programme.
+        if [ -z "${BB_SANS_SURVEILLANCE:-}" ] && [ -n "$avant" ] && [ "$avant" != "$id" ]; then
+            lancer_surveillance "$u" "$id" "$avant" "$anciennes"
+        fi
+        relancer
+    else
+        info "Il sera lancé au prochain démarrage (ou : bascule-bureau relancer)."
+    fi
+}
+
+# ---------- filet de sécurité ----------
+# Après une bascule immédiate, vérifie que le nouveau bureau s'ouvre vraiment.
+# Sinon (écran noir, gestionnaire de connexion en échec), remet le bureau précédent.
+
+DELAI_SURVEILLANCE=${BB_DELAI:-90}
+
+# Session graphique au premier plan de l'utilisateur, selon logind (une session ratée reste « online »).
+sessions_graphiques() { # utilisateur
+    command -v loginctl >/dev/null 2>&1 || return 0
+    loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$1" '$3 == u { print $1 }' |
+    while read -r s; do
+        t=$(loginctl show-session "$s" -p Type --value 2>/dev/null)
+        e=$(loginctl show-session "$s" -p State --value 2>/dev/null)
+        case "$t:$e" in wayland:active|x11:active) echo "$s" ;; esac
+    done
+}
+
+lancer_surveillance() { # utilisateur id precedent anciennes-sessions
+    [ -d /run/systemd/system ] || return 0   # logind nécessaire
+    if command -v systemd-run >/dev/null 2>&1; then
+        systemctl stop bascule-bureau-surveillance.service >/dev/null 2>&1 || true
+        systemctl reset-failed bascule-bureau-surveillance.service >/dev/null 2>&1 || true
+        systemd-run --no-block --collect --unit=bascule-bureau-surveillance \
+            systemd-inhibit --what=handle-power-key --who=bascule-bureau --why="Changement de bureau" --mode=block \
+            "$MOI" --utilisateur "$1" surveiller "$2" "$3" "$4" >/dev/null 2>&1 && return 0
+    fi
+    setsid "$0" --utilisateur "$1" surveiller "$2" "$3" "$4" >/dev/null 2>&1 < /dev/null &
+}
+
+surveiller() { # id precedent anciennes-sessions
+    exiger_root
+    id=$1; precedent=$2; anciennes=" ${3:-} "
+    u=$(utilisateur_cible)
+    sleep 5
+    t=5; stable=0; vue=""; ferme=0
+    # Un bureau lancé par phosh.service ouvre sa session avant de s'afficher : on attend plus.
+    requis=5; [ "$(gestionnaire)" = phosh ] && requis=12
+    while [ $t -lt "$DELAI_SURVEILLANCE" ]; do
+        # Fermeture encore en cours : ce temps ne compte pas (3 min au plus).
+        if [ -e /run/bascule-bureau-arret ] && [ $ferme -lt 90 ]; then ferme=$((ferme + 1)); sleep 2; continue; fi
+        # Le choix a changé entre-temps (retour automatique à Phosh, autre choix) : plus rien à surveiller.
+        [ "$(actuel)" = "$id" ] || exit 0
+        nouvelle=""
+        for s in $(sessions_graphiques "$u"); do
+            case "$anciennes" in *" $s "*) ;; *) nouvelle=$s ;; esac
+        done
+        # Une session qui change à chaque tour est un bureau qui plante en boucle.
+        [ "$nouvelle" = "$vue" ] || { stable=0; vue=$nouvelle; }
+        if [ -n "$nouvelle" ]; then
+            stable=$((stable + 1))
+            # Ouverte et toujours là 10 s plus tard (24 s sous phosh.service) : réussi.
+            [ $stable -ge $requis ] && { logger -t bascule-bureau "$id démarré correctement" 2>/dev/null; exit 0; }
+        else
+            stable=0
+        fi
+        sleep 2; t=$((t + 2))
+    done
+    msg="$id n'a pas démarré dans les $DELAI_SURVEILLANCE s : retour automatique à $precedent."
+    logger -t bascule-bureau "$msg" 2>/dev/null || true
+    mkdir -p "$ETAT_DIR"
+    printf '%s\n' "$msg" > "$ETAT_DIR/echec"
+    # Sous-shell : un échec ici ne doit pas empêcher de relancer l'écran.
+    ( BB_SANS_PRECEDENT=1; choisir "$precedent" ) >/dev/null 2>&1 || true
+    printf '%s\n' "$msg" > "$ETAT_DIR/echec"
+    relancer_ecran
+}
+
+retour() {
+    exiger_root
+    [ -s "$ETAT_DIR/precedent" ] || die "aucun bureau précédent enregistré."
+    choisir "$(cat "$ETAT_DIR/precedent")" "${1:-}"
+}
+
+# ---------- entrée ----------
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --utilisateur) UTILISATEUR=${2:-}; shift 2 ;;
+        --version) echo "$VERSION"; exit 0 ;;
+        *) break ;;
+    esac
+done
+
+cmd=${1:-aide}; [ $# -gt 0 ] && shift
+case $cmd in
+    liste) lister_sessions | cut -f1-3 ;;
+    actuel) actuel; echo ;;
+    gestionnaire) gestionnaire ;;
+    utilisateur) utilisateur_cible ;;
+    choisir) choisir "$@" ;;
+    retour) retour "$@" ;;
+    relancer) relancer ;;
+    relancer-ecran) exiger_root; relancer_ecran ;;
+    surveiller) surveiller "$@" ;;
+    echec) [ -s "$ETAT_DIR/echec" ] && cat "$ETAT_DIR/echec" ;;
+    aide|-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "commande inconnue : $cmd (voir bascule-bureau aide)" ;;
+esac

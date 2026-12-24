@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Change desktop
+Name[fr]=Changer de bureau
+Comment=Choose the desktop started by default
+Comment[fr]=Choisir le bureau lancé par défaut
+Exec=selecteur-bureau
+Icon=selecteur-bureau
+Terminal=false
+Categories=Settings;System;
+X-Purism-FormFactor=Workstation;Mobile;

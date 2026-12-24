@@ -1,0 +1,25 @@
+# GDM en arriere-plan : GNOME Shell lui demande de verifier le mot de passe du
+# verrouillage. Il n'ouvre ni ecran de connexion ni session.
+[Unit]
+Description=Verrouillage de Linux Mobile Shell 3 (GDM sans écran de connexion)
+ConditionPathExists=/usr/sbin/gdm3
+# Absent tant que le paquet gdm3 n'est pas configure. Sans ce test, systemd creerait
+# un fichier vide a cet endroit et dpkg poserait une question.
+ConditionPathExists=/etc/gdm3/daemon.conf
+# Un vrai GDM deja en service suffit, et le nom D-Bus est unique.
+Conflicts=gdm3.service gdm.service
+After=dbus.socket systemd-user-sessions.service
+Before=phosh.service greetd.service sddm.service lightdm.service
+
+[Service]
+ExecStart=/usr/sbin/gdm3
+# GNOME Shell regarde une seule fois, a son demarrage, si GDM repond : l'attendre.
+ExecStartPost=-/usr/libexec/linux-mobile-shell-3-verrou attendre
+BindReadOnlyPaths=/usr/share/linux-mobile-shell-3/gdm-verrou.conf:/etc/gdm3/daemon.conf
+# XDMCP sert seulement a empecher l'ecran de connexion : aucun paquet IP ne passe.
+IPAddressDeny=any
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

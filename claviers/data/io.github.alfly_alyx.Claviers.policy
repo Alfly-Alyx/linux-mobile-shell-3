@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Claviers</vendor>
+  <action id="io.github.alfly_alyx.Claviers.paquets">
+    <description>Install or remove an on-screen keyboard</description>
+    <description xml:lang="fr">Installer ou retirer un clavier visuel</description>
+    <message>Authentication is required to install or remove an on-screen keyboard</message>
+    <message xml:lang="fr">Saisissez votre mot de passe pour installer ou retirer un clavier visuel</message>
+    <icon_name>input-keyboard</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/claviers-root</annotate>
+  </action>
+</policyconfig>

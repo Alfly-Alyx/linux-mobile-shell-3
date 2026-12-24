@@ -1,0 +1,106 @@
+/* Apparence façon Sailfish OS pour phosh-osk-stub 0.34 (Librem 5)
+ * Remplace resource:///sm/puri/phosh/osk-stub/stylesheet/adwaita-dark.css
+ * common.css (d'origine) est importé, puis les règles ci-dessous le surchargent.
+ * Classes utilisées par le programme : pos-key, .sys (effacement, menu),
+ * .toggle (Maj, 123, ={<, ABC ; .pressed quand le niveau est actif), .return, .pressed */
+@define-color pos_key_fg_color #ffffff;
+@define-color pos_key_bg_color rgba(255, 255, 255, 0.06);
+@define-color sf_accent #00a6e0;
+@define-color sf_fond rgba(10, 12, 16, 0.88);
+
+@import url("resource:///sm/puri/phosh/osk-stub/stylesheet/common.css");
+
+/* fond du clavier : sombre, légèrement translucide */
+pos-osk-widget {
+  font-family: "Cantarell Light", cantarell, sans-serif;
+  color: #ffffff;
+  background-color: @sf_fond;
+}
+
+/* touches : texte seul, blanc, assez gros, sans fond ni bordure */
+pos-key,
+pos-key.sys,
+pos-key.toggle,
+pos-key.return {
+  font-family: "Cantarell Light", cantarell, sans-serif;
+  font-weight: 300;
+  font-size: 22px;
+  color: #ffffff;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  border-radius: 8px;
+  margin: 1px;
+}
+
+/* indice d'appui long (petit caractère) : discret */
+pos-key:disabled {
+  color: alpha(#ffffff, 0.35);
+}
+
+/* touches spéciales : icône/libellé discret */
+pos-key.sys,
+pos-key.toggle {
+  font-size: 16px;
+  font-weight: normal;
+  color: alpha(#ffffff, 0.65);
+}
+
+/* Entrée : couleur d'accent */
+pos-key.return {
+  color: @sf_accent;
+}
+
+/* touche appuyée */
+pos-key.pressed,
+pos-key.sys.pressed,
+pos-key.return.pressed {
+  background: alpha(@sf_accent, 0.35);
+  color: #ffffff;
+}
+
+/* Maj / 123 actifs : texte et fond d'accent */
+pos-key.toggle.pressed {
+  background: alpha(@sf_accent, 0.22);
+  color: @sf_accent;
+}
+
+/* bulle d'appui long (accents) */
+pos-char-popup {
+  color: #ffffff;
+  background-color: transparent;
+}
+pos-char-popup grid {
+  padding: 2px;
+  background: rgba(10, 12, 16, 0.96);
+  border: 2px solid @sf_accent;
+  border-radius: 10px;
+}
+pos-char-popup button {
+  font-family: "Cantarell Light", cantarell, sans-serif;
+  font-size: 150%;
+  color: #ffffff;
+  background: transparent;
+  border-radius: 8px;
+}
+pos-char-popup button:hover,
+pos-char-popup button:active {
+  background: @sf_accent;
+  color: #ffffff;
+}
+
+/* barre de suggestions et barre de raccourcis dans le même esprit */
+pos-completion-bar button {
+  background: transparent;
+  font-weight: normal;
+  color: #ffffff;
+}
+pos-shortcuts-bar button,
+pos-shortcuts-bar button:hover {
+  background: transparent;
+  color: alpha(#ffffff, 0.85);
+}
+pos-shortcuts-bar button:active,
+pos-completion-bar button:active {
+  background: alpha(@sf_accent, 0.35);
+}

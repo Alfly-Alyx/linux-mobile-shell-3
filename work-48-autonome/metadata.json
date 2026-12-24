@@ -1,0 +1,14 @@
+{
+  "uuid": "linux-mobile-shell-3-48@alfly-alyx.github.io",
+  "name": "Linux Mobile Shell 3",
+  "description": "Interface portrait et vue des applications pour GNOME Mobile",
+  "shell-version": [
+    "48",
+    "48^mobile"
+  ],
+  "version": 1,
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ]
+}

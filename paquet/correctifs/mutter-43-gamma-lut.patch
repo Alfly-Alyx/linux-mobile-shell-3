@@ -1,0 +1,24 @@
+Evite un plantage (signal 11) quand l'ecran n'a pas de table gamma
+(lut_size == 0) : carte virtio-gpu de QEMU, et peut-etre ecran du Librem 5.
+Meme garde que dans Mutter 48 (update_white_point).
+--- a/src/backends/meta-color-device.c
++++ b/src/backends/meta-color-device.c
+@@ -1206,11 +1206,14 @@
+     }
+ 
+   lut_size = meta_monitor_get_gamma_lut_size (monitor);
+-  lut = meta_color_profile_generate_gamma_lut (color_profile,
+-                                               temperature,
+-                                               lut_size);
++  if (lut_size > 0)
++    {
++      lut = meta_color_profile_generate_gamma_lut (color_profile,
++                                                   temperature,
++                                                   lut_size);
+ 
+-  meta_monitor_set_gamma_lut (monitor, lut);
++      meta_monitor_set_gamma_lut (monitor, lut);
++    }
+ 
+   g_signal_emit (color_device, signals[UPDATED], 0);
+ }

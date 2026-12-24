@@ -1,0 +1,29 @@
+#!/bin/sh
+# Claviers - assistant root (lance par pkexec). Licence MIT
+# Installe ou retire un programme de clavier visuel de la liste blanche.
+set -eu
+action="${1:-}"; paquet="${2:-}"
+case "$paquet" in
+  squeekboard) ;;
+  *) echo "Paquet non autorisé : $paquet" >&2; exit 2 ;;
+esac
+export DEBIAN_FRONTEND=noninteractive
+STUB=/usr/share/phosh-osk-stub/sm.puri.Phosh.OskStub.desktop
+garder_clavier_origine() {
+  # gnome-session doit toujours lancer le clavier d'origine ; l'appli Claviers
+  # active ensuite a chaud le clavier choisi.
+  if [ -e "$STUB" ]; then
+    update-alternatives --set Phosh-OSK "$STUB" >/dev/null 2>&1 || true
+  fi
+}
+case "$action" in
+  installer)
+    # pas de mise a jour des autres paquets : seulement ce clavier et ses dependances
+    apt-get install -y --no-install-recommends "$paquet" || {
+      apt-get update && apt-get install -y --no-install-recommends "$paquet"; }
+    garder_clavier_origine ;;
+  retirer)
+    apt-get remove -y "$paquet"
+    garder_clavier_origine ;;
+  *) echo "Action inconnue : $action" >&2; exit 2 ;;
+esac

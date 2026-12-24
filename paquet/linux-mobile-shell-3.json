@@ -1,0 +1,10 @@
+{
+    "parentMode": "user",
+    "enabledExtensions": ["linux-mobile-shell-3-43@alfly-alyx.github.io", "linux-mobile-shell-3-48@alfly-alyx.github.io", "linux-mobile-shell-3-49@alfly-alyx.github.io"],
+    "showWelcomeDialog": false,
+    "panel": {
+        "left": ["appMenu"],
+        "center": ["dateMenu"],
+        "right": ["screenRecording", "screenSharing", "dwellClick", "a11y", "keyboard", "quickSettings"]
+    }
+}

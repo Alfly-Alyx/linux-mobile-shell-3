@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Claviers (remise du clavier choisi)
+Exec=claviers --restaurer
+NoDisplay=true
+OnlyShowIn=Phosh;
+X-GNOME-Autostart-Phase=Applications
+X-GNOME-Autostart-enabled=true

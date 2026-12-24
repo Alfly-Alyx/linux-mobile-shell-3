@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Claviers
+Name[en]=Keyboards
+Comment=Changer de clavier visuel et de style de clavier en un clic
+Comment[en]=Switch on-screen keyboard and keyboard style in one tap
+Exec=claviers
+Icon=io.github.alfly_alyx.Claviers
+Terminal=false
+Categories=Settings;Utility;GTK;
+Keywords=clavier;keyboard;osk;squeekboard;stevia;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;

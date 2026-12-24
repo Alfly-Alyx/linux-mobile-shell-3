@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Environnement
+Comment=Dock, barre de recherche et écran Éteindre du bureau mobile
+Exec=linux-mobile-shell-3-environnement
+Icon=preferences-desktop-appearance
+Terminal=false
+Categories=GTK;Settings;DesktopSettings;
+Keywords=dock;recherche;éteindre;bureau;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+OnlyShowIn=LinuxMobileShell3;
+X-GNOME-UsesNotifications=false

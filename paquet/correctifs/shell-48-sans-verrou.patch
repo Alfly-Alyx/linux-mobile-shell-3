@@ -1,0 +1,192 @@
+GNOME Shell mobile 48 suppose que le verrouillage existe. Sans GDM (Main.screenShield nul),
+le demarrage echouait dans messageTray.js : PureOS 12 vierge, 20/12/2026.
+
+diff -ru a/js/misc/powerManager.js b/js/misc/powerManager.js
+--- a/js/misc/powerManager.js
++++ b/js/misc/powerManager.js
+@@ -138,7 +138,7 @@
+         this._session.connect('g-properties-changed', () => this._sessionIsActiveChanged());
+         this._sessionIsActive = this._session.SessionIsActive;
+ 
+-        Main.screenShield.connect('wake-up-screen', async () => {
++        Main.screenShield?.connect('wake-up-screen', async () => {
+             if (this._isInAction !== 'idle-blank' && this._isInAction !== 'blank')
+                 return;
+ 
+@@ -167,7 +167,7 @@
+             this._turnOnScreen();
+         });
+ 
+-        Main.screenShield.connect('active-changed', () => this._updateScreensaverIdleWatch());
++        Main.screenShield?.connect('active-changed', () => this._updateScreensaverIdleWatch());
+ 
+         this._sessionSettings = new Gio.Settings({schema_id: SESSION_SCHEMA});
+         this._sessionSettings.connect(`changed::idle-delay`, this._updateScreensaverIdleWatch.bind(this));
+@@ -315,14 +315,14 @@
+                 if (!this._userActiveId)
+                     throw new Error('there must still be a user active watch when deferring blank');
+ 
+-                const idleTimeoutMs = Main.screenShield.active
++                const idleTimeoutMs = Main.screenShield?.active
+                     ? 10 * 1000
+                     : this._sessionSettings.get_uint('idle-delay') * 1000;
+ 
+                 log("POWERMANAGER: starting timeout for deferred idle blank action after existing action was cancelled");
+                 this._deferredIdleBlankId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, idleTimeoutMs, () => {
+                     log("POWERMANAGER: executing deferred idle blank action after existing action was cancelled");
+-                    this._doSystemAction('idle-blank', 'deferred idle blank until after action cancelling', true, Main.screenShield.active ? DEFAULT_SCREEN_FADE_OUT_TIME_MS : 10 * 1000).catch(e => console.error(e));
++                    this._doSystemAction('idle-blank', 'deferred idle blank until after action cancelling', true, Main.screenShield?.active ? DEFAULT_SCREEN_FADE_OUT_TIME_MS : 10 * 1000).catch(e => console.error(e));
+                     delete this._deferredIdleBlankId;
+                     return GLib.SOURCE_REMOVE;
+                 });
+@@ -348,8 +348,8 @@
+                     delete this._screenOnForNotificationTimeout;
+                 }
+ 
+-                if (Main.screenShield.active && !Main.screenShield.locked)
+-                    Main.screenShield.deactivate(false);
++                if (Main.screenShield?.active && !Main.screenShield?.locked)
++                    Main.screenShield?.deactivate(false);
+ 
+                 this._turnOnScreen();
+ 
+@@ -564,7 +564,7 @@
+             }
+         }
+ 
+-        Main.screenShield.cancelUnlock();
++        Main.screenShield?.cancelUnlock();
+     }
+ 
+     async _isInPocket() {
+@@ -773,7 +773,7 @@
+                         () => this._onUserActive().catch(e => console.error(e)));
+                 }
+ 
+-                Main.screenShield.activate(false);
++                Main.screenShield?.activate(false);
+ 
+                 if (cancellable.is_cancelled())
+                     return;
+@@ -783,7 +783,7 @@
+ 
+                 // try to become modal now already, so that we fail before LOCK_DELAY
+                 // in case becoming modal fails
+-                if (!Main.screenShield._becomeModal()) {
++                if (!Main.screenShield?._becomeModal()) {
+                     Main.notifyError(
+                         _('Unable to lock'),
+                         _('Lock was blocked by an app'));
+@@ -801,14 +801,14 @@
+                 if (cancellable.is_cancelled())
+                     return;
+ 
+-                Main.screenShield.lock(false);
++                Main.screenShield?.lock(false);
+                 break;
+             }
+             case 'blank': {
+                 if (this._screensaverSettings.get_boolean(LOCK_ENABLED_KEY)) {
+-                    Main.screenShield.lock(false, true);
++                    Main.screenShield?.lock(false, true);
+                     await this._turnOffScreen(screenFadeTimeMs).catch(e => console.error(e));
+-                    Main.screenShield.showLater();
++                    Main.screenShield?.showLater();
+                 } else {
+                     await this._turnOffScreen(screenFadeTimeMs);
+                 }
+@@ -842,9 +842,9 @@
+                     return;
+ 
+                 if (this._screensaverSettings.get_boolean(LOCK_ENABLED_KEY)) {
+-                    Main.screenShield.lock(false, true);
++                    Main.screenShield?.lock(false, true);
+                     await this._turnOffScreen(screenFadeTimeMs).catch(e => console.error(e));
+-                    Main.screenShield.showLater();
++                    Main.screenShield?.showLater();
+                 } else {
+                     await this._turnOffScreen(screenFadeTimeMs);
+                 }
+@@ -882,8 +882,8 @@
+                 // Strictly speaking lock-enabled is defined as "lock the screen when
+                 // the screensaver goes active", but we interpret it as "lock the screen
+                 // when using screensaver, blanking, and suspending".
+-                if (this._screensaverSettings.get_boolean(LOCK_ENABLED_KEY) && !Main.screenShield.locked) {
+-                    Main.screenShield.lock(false);
++                if (this._screensaverSettings.get_boolean(LOCK_ENABLED_KEY) && !Main.screenShield?.locked) {
++                    Main.screenShield?.lock(false);
+ 
+                     // The suspend can happen quicker than we take to draw the next frame
+                     // (ie. draw the lockscreen), and the display driver will restore the
+@@ -928,9 +928,9 @@
+                     return;
+ 
+                 if (this._screensaverSettings.get_boolean(LOCK_ENABLED_KEY)) {
+-                    Main.screenShield.lock(false, true);
++                    Main.screenShield?.lock(false, true);
+                     await this._turnOffScreen(screenFadeTimeMs).catch(e => console.error(e));
+-                    Main.screenShield.showLater();
++                    Main.screenShield?.showLater();
+                 } else {
+                     await this._turnOffScreen(screenFadeTimeMs);
+                 }
+@@ -985,7 +985,7 @@
+             delete this._screensaverIdleWatchId;
+         }
+ 
+-        const idleTimeoutMs = Main.screenShield.active
++        const idleTimeoutMs = Main.screenShield?.active
+             ? 10 * 1000
+             : this._sessionSettings.get_uint('idle-delay') * 1000;
+ 
+@@ -993,7 +993,7 @@
+             return;
+ 
+         const shouldDim =
+-            !Main.screenShield.active && this._powerSettings.get_boolean('idle-dim');
++            !Main.screenShield?.active && this._powerSettings.get_boolean('idle-dim');
+ 
+         if (shouldDim) {
+             const dimIdleTimeMs = idleTimeoutMs / 2;
+@@ -1019,7 +1019,7 @@
+             }*/
+ 
+             log("POWERMANAGER: screensaver idle watch happened, blanking screen");
+-            this._doSystemAction('idle-blank', 'screensaver idle watch fired', true, Main.screenShield.active ? DEFAULT_SCREEN_FADE_OUT_TIME_MS : 10 * 1000).catch(e => console.error(e));
++            this._doSystemAction('idle-blank', 'screensaver idle watch fired', true, Main.screenShield?.active ? DEFAULT_SCREEN_FADE_OUT_TIME_MS : 10 * 1000).catch(e => console.error(e));
+         });
+     }
+ 
+diff -ru a/js/misc/systemActions.js b/js/misc/systemActions.js
+--- a/js/misc/systemActions.js
++++ b/js/misc/systemActions.js
+@@ -420,7 +420,7 @@
+         if (!this._actions.get(LOCK_SCREEN_ACTION_ID).available)
+             throw new Error('The lock-screen action is not available!');
+ 
+-        Main.screenShield.lock(true);
++        Main.screenShield?.lock(true);
+         Main.powerManager.blank();
+     }
+ 
+@@ -429,7 +429,7 @@
+             throw new Error('The switch-user action is not available!');
+ 
+         if (Main.screenShield)
+-            Main.screenShield.lock(false);
++            Main.screenShield?.lock(false);
+ 
+         Clutter.threads_add_repaint_func(Clutter.RepaintFlags.POST_PAINT, () => {
+             Gdm.goto_login_session_sync(null);
+diff -ru a/js/ui/messageTray.js b/js/ui/messageTray.js
+--- a/js/ui/messageTray.js
++++ b/js/ui/messageTray.js
+@@ -1074,7 +1074,7 @@
+         if (changed)
+             this.emit('queue-changed');
+ 
+-        let hasNotifications = Main.sessionMode.hasNotifications && !Main.screenShield.active;
++        let hasNotifications = Main.sessionMode.hasNotifications && !Main.screenShield?.active;
+ 
+         if (this._notificationState === State.HIDDEN) {
+             let nextNotification = this._notificationQueue[0] || null;

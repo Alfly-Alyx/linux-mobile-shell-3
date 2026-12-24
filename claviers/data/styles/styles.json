@@ -1,0 +1,29 @@
+{
+  "styles": [
+    {
+      "id": "android",
+      "nom": "Façon Android",
+      "description": "Chiffres et symboles à l'appui long sur les lettres, comme les claviers Android (appui long sur « a » = 1, sur « q » = @…). Emoji à l'appui long sur la virgule."
+    },
+    {
+      "id": "terminal-sailfish",
+      "nom": "Terminal façon Sailfish",
+      "description": "Pour le Terminal : Tab et Échap sur le clavier, chiffres à l'appui long sur la rangée du haut, symboles de programmation partout, F1-F10 et flèches dans les symboles (?123 puis Maj)."
+    },
+    {
+      "id": "pave-numerique",
+      "nom": "Pavé numérique",
+      "description": "Grosses touches de chiffres comme une calculatrice. La touche des symboles (?123) affiche les lettres AZERTY ; Maj donne les symboles."
+    },
+    {
+      "id": "programmeur",
+      "nom": "Programmeur",
+      "description": "Comme le clavier standard, avec - _ / \\ directement à côté d'Espace, chiffres à l'appui long sur la rangée du haut et accolades, crochets, parenthèses à l'appui long sur la rangée du milieu."
+    },
+    {
+      "id": "gnome-shell-2",
+      "nom": "Linux Mobile Shell 3",
+      "description": "Le clavier de Linux Mobile Shell 3 : touche ç à côté de l'apostrophe, pages de chiffres et de signes allégées. Virgule à l'appui long sur « ; », point à l'appui long sur « : »."
+    }
+  ]
+}

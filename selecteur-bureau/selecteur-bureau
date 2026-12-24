@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+# Sélecteur de bureau : détecte et liste les bureaux installés, et en un toucher
+# fait de l'un d'eux le bureau par défaut (puis relance l'écran si demandé).
+# Indépendant de tout bureau : utilise seulement GTK 3 et la commande bascule-bureau.
+import os
+import shutil
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+ICI = os.path.dirname(os.path.realpath(__file__))
+BASCULE = shutil.which("bascule-bureau") or os.path.join(ICI, "bascule-bureau")
+
+
+def lancer(*args, root=False):
+    cmd = [BASCULE, *args]
+    if root and os.geteuid() != 0:
+        cmd = ["pkexec", *cmd]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()
+
+
+class Fenetre(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Changer de bureau")
+        self.set_default_size(360, 640)
+        self.set_icon_name("selecteur-bureau")
+        self.connect("destroy", Gtk.main_quit)
+
+        boite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        boite.set_border_width(16)
+        self.add(boite)
+
+        titre = Gtk.Label(xalign=0)
+        titre.set_markup("<big><b>Bureau par défaut</b></big>")
+        boite.pack_start(titre, False, False, 0)
+
+        self.info = Gtk.Label(xalign=0, wrap=True)
+        boite.pack_start(self.info, False, False, 0)
+
+        defil = Gtk.ScrolledWindow(vexpand=True)
+        defil.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.liste = Gtk.ListBox()
+        self.liste.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.liste.connect("row-activated", self.sur_choix)
+        defil.add(self.liste)
+        boite.pack_start(defil, True, True, 0)
+
+        ligne = Gtk.Box(spacing=12)
+        lib = Gtk.Label(label="Basculer tout de suite\n(ferme les applis ouvertes)", xalign=0)
+        self.maintenant = Gtk.Switch(active=True, valign=Gtk.Align.CENTER)
+        ligne.pack_start(lib, True, True, 0)
+        ligne.pack_end(self.maintenant, False, False, 0)
+        boite.pack_start(ligne, False, False, 0)
+
+        self.etat = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        boite.pack_start(self.etat, False, False, 0)
+
+        self.remplir()
+
+    def remplir(self):
+        for enfant in self.liste.get_children():
+            self.liste.remove(enfant)
+        _, gest, _ = lancer("gestionnaire")
+        _, actuel, _ = lancer("actuel")
+        code, sortie, err = lancer("liste")
+        self.info.set_text(f"Gestionnaire de connexion : {gest or 'inconnu'}. "
+                           "Touche un bureau pour le lancer par défaut.")
+        _, echec, _ = lancer("echec")
+        if echec:
+            self.etat.set_text("⚠ " + echec)
+        if code != 0 or not sortie:
+            self.etat.set_text(err or "Aucun bureau trouvé.")
+            return
+        for l in sortie.splitlines():
+            id_, type_, nom = (l.split("\t") + ["", "", ""])[:3]
+            row = Gtk.ListBoxRow()
+            row.id_session = id_
+            row.nom = nom
+            h = Gtk.Box(spacing=12)
+            h.set_border_width(14)  # cible tactile confortable
+            lab = Gtk.Label(xalign=0)
+            lab.set_markup(f"<b>{GLib.markup_escape_text(nom)}</b>\n"
+                           f"<small>{GLib.markup_escape_text(id_)} · {type_}</small>")
+            h.pack_start(lab, True, True, 0)
+            if id_ == actuel:
+                h.pack_end(Gtk.Image.new_from_icon_name("object-select-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
+            row.add(h)
+            self.liste.add(row)
+        self.liste.show_all()
+
+    def sur_choix(self, _liste, row):
+        args = ["choisir", row.id_session]
+        if self.maintenant.get_active():
+            args.append("--maintenant")
+        self.etat.set_text(f"Bascule vers {row.nom}…")
+        self.liste.set_sensitive(False)
+        # En arrière-plan : la fenêtre reste vivante pendant la demande de mot de passe.
+        threading.Thread(target=lambda: GLib.idle_add(self.fini, row.nom, *lancer(*args, root=True)),
+                         daemon=True).start()
+
+    def fini(self, nom, code, sortie, err):
+        self.liste.set_sensitive(True)
+        if code == 0:
+            self.etat.set_text(err or sortie or f"{nom} sera lancé par défaut.")
+            self.remplir()
+        elif code in (126, 127):
+            self.etat.set_text("Autorisation refusée ou annulée.")
+        else:
+            self.etat.set_text(err or sortie or f"Échec (code {code}).")
+
+
+def main():
+    if len(sys.argv) > 1:  # mode ligne de commande : transmis tel quel
+        os.execv(BASCULE, [BASCULE, *sys.argv[1:]])
+    Fenetre().show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

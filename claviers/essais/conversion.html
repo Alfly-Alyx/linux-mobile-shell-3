@@ -1,0 +1,110 @@
+<meta charset=utf-8><body><script>// Convertit un style de l'appli « Claviers » (format phosh-osk-stub) en disposition du clavier
+// de GNOME Shell. Aucune dépendance : sert tel quel en 43, et en 48/49 avec un « export ».
+
+// Touches spéciales des styles -> keyval X11 (GNOME 43 lit la chaîne en hexadécimal).
+var TOUCHES = {
+    KEY_TAB: '0xff09', KEY_ENTER: '0xff0d', KEY_ESC: '0xff1b', KEY_BACKSPACE: '0xff08', KEY_DELETE: '0xffff',
+    KEY_INSERT: '0xff63', KEY_HOME: '0xff50', KEY_LEFT: '0xff51', KEY_UP: '0xff52', KEY_RIGHT: '0xff53',
+    KEY_DOWN: '0xff54', KEY_PAGEUP: '0xff55', KEY_PAGEDOWN: '0xff56', KEY_END: '0xff57',
+    KEY_F1: '0xffbe', KEY_F2: '0xffbf', KEY_F3: '0xffc0', KEY_F4: '0xffc1', KEY_F5: '0xffc2', KEY_F6: '0xffc3',
+    KEY_F7: '0xffc4', KEY_F8: '0xffc5', KEY_F9: '0xffc6', KEY_F10: '0xffc7', KEY_F11: '0xffc8', KEY_F12: '0xffc9',
+};
+var MODIFICATEURS = {KEY_LEFTCTRL: '0xffe3', KEY_LEFTALT: '0xffe9'};
+var NIVEAUX = ['', 'shift', 'opt', 'opt+shift'];
+var estLettre = texte => texte.toLowerCase() !== texte.toUpperCase();
+
+function convertirTouche(touche) {
+    if (Array.isArray(touche)) {
+        let strings = touche.filter(s => typeof s === 'string' && s.length > 0);
+        if (!strings.length) return null;
+        // Dans les listes d'accents, « % » n'est qu'un repère d'ordre hérité d'Android.
+        if (estLettre(strings[0])) strings = strings.filter(s => s !== '%');
+        return {strings: strings.filter((s, i) => strings.indexOf(s) === i)};
+    }
+    if (!touche || typeof touche !== 'object') return null;
+    const {symbol, label} = touche;
+    if (MODIFICATEURS[symbol]) return {label: label || symbol, action: 'modifier', keyval: MODIFICATEURS[symbol]};
+    if (TOUCHES[symbol]) return {label: label || symbol.slice(4), keyval: TOUCHES[symbol]};
+    if (typeof symbol === 'string' && symbol.length > 0 && !symbol.startsWith('KEY_')) return {strings: [symbol]};
+    return null;
+}
+
+var estEspace = touche => touche.strings?.[0] === ' ';
+var versNiveau = (level, label, width) => ({action: 'levelSwitch', label, level, width});
+var majuscule = (level, width) => ({action: 'levelSwitch', iconName: 'keyboard-shift-symbolic', level, width});
+var effacer = width => ({action: 'delete', iconName: 'edit-clear-symbolic', width});
+var entree = width => ({iconName: 'keyboard-enter-symbolic', keyval: '0xff0d', width});
+var cacher = width => ({action: 'hide', iconName: 'keyboard-hide-symbolic', width});
+
+// Largeurs par quarts de touche : c'est le pas de la grille de GNOME.
+// Un libellé long (« Échap », « PgPréc ») serait coupé sur une touche simple.
+var largeur = touche => { const n = touche.label?.length ?? 0; return n > 5 ? 1.75 : n > 3 ? 1.5 : 1; };
+var somme = ligne => ligne.reduce((total, touche) => total + largeur(touche), 0);
+function convertirNiveau(source, numero, noms) {
+    const lignes = source.rows.map(r => r.map(convertirTouche).filter(Boolean)).filter(r => r.length);
+    let bas = lignes.length && lignes[lignes.length - 1].some(estEspace) ? lignes.pop() : [{strings: [' ']}];
+    while (lignes.length < 2) lignes.push([]);
+
+    const maj = numero === 0 ? largeur => majuscule(1, largeur)
+        : numero === 1 ? largeur => majuscule(0, largeur)
+            : numero === 2 ? largeur => versNiveau(3, noms.suite, largeur) : largeur => versNiveau(2, noms.retour, largeur);
+    const autre = largeur => numero < 2 ? versNiveau(2, noms.symboles, largeur) : versNiveau(0, noms.base, largeur);
+    const plusLongue = Math.max(...lignes.map(r => r.length), bas.length);
+
+    // Peu de touches (pavé numérique) : grosses touches alignées, commandes dans une colonne à droite.
+    if (plusLongue <= 6) {
+        const commandes = [effacer, entree, maj];
+        const colonnes = lignes.map((ligne, i) => [...ligne.map(t => ({...t, width: 2})),
+            ...i < 3 ? [commandes[i](2)] : []]);
+        for (let i = lignes.length; i < 3; i++) colonnes[colonnes.length - 1].push(commandes[i](2));
+        return {level: source.level, mode: source.mode,
+            rows: [...colonnes, [...bas.map(t => ({...t, width: estEspace(t) ? 1.5 : 2})), autre(1.5), cacher(1)]]};
+    }
+
+    const milieu = lignes[lignes.length - 1];
+    const total = Math.max(10, ...lignes.slice(0, -1).map(somme), somme(milieu) + 2.5, somme(bas) + 5);
+    const cols = Math.ceil(total);
+    // Majuscule et Effacer se partagent la place que les lettres laissent.
+    const cote = Math.min(2, Math.floor((cols - somme(milieu)) / 2 * 4) / 4);
+    const rows = lignes.slice(0, -1).map(r => r.map(t => ({...t, width: largeur(t)})));
+    rows.push([maj(cote), ...milieu.map(t => ({...t, width: largeur(t)})), effacer(cote)]);
+    const espace = cols - 4 - (somme(bas) - 1);
+    rows.push([autre(1.5), cacher(1), ...bas.map(t => ({...t, width: estEspace(t) ? espace : largeur(t)})), entree(1.5)]);
+    return {level: source.level, mode: source.mode, rows};
+}
+
+// Renvoie {locale, name, levels} avec toujours quatre niveaux (GNOME les numérote 0 à 3),
+// ou lève une erreur si le style n'est pas utilisable.
+function convertir(style) {
+    if (!Array.isArray(style?.levels)) throw new Error('style sans « levels »');
+    const trouve = {};
+    for (const niveau of style.levels) {
+        if (NIVEAUX.includes(niveau?.level) && Array.isArray(niveau.rows) && niveau.rows.every(Array.isArray))
+            trouve[niveau.level] = niveau;
+    }
+    if (!trouve['']) throw new Error('style sans niveau de base');
+    trouve['shift'] ??= trouve[''];
+    trouve['opt'] ??= trouve[''];
+    trouve['opt+shift'] ??= trouve['opt'];
+    // Un pavé numérique a ses lettres derrière la touche des symboles.
+    const lettres = niveau => niveau.rows.flat().filter(t => Array.isArray(t) && typeof t[0] === 'string' && estLettre(t[0])).length > 9;
+    const inverse = !lettres(trouve['']) && lettres(trouve['opt']);
+    const noms = inverse ? {base: '123', symboles: 'ABC', suite: '⇧', retour: '⇧'}
+        : {base: 'ABC', symboles: '?123', suite: '=/<', retour: '?123'};
+    return {locale: style.locale ?? '', name: style.name ?? '',
+        levels: NIVEAUX.map((level, i) => ({...convertirNiveau(trouve[level], i, noms), level}))};
+}
+
+// Vrai si le style fournit Tab et Échap : il peut alors remplacer le clavier du Terminal.
+function pourTerminal(style) {
+    const symboles = style.levels.flatMap(n => n.rows.flat()).map(t => t?.symbol);
+    return symboles.includes('KEY_TAB') && symboles.includes('KEY_ESC');
+}
+
+const S={"android": {"levels": [{"level": "", "mode": "default", "rows": [[["a", "1", "\u00e0", "\u00e2", "%", "\u00e6", "\u00e1", "\u00e4", "\u00e3", "\u00e5", "\u0101", "\u00aa"], ["z", "2"], ["e", "3", "\u00e9", "\u00e8", "\u00ea", "\u00eb", "%", "\u0119", "\u0117", "\u0113"], ["r", "4"], ["t", "5"], ["y", "6", "%", "\u00ff"], ["u", "7", "\u00f9", "\u00fb", "%", "\u00fc", "\u00fa", "\u016b"], ["i", "8", "\u00ee", "%", "\u00ef", "\u00ec", "\u00ed", "\u012f", "\u012b"], ["o", "9", "\u00f4", "\u0153", "%", "\u00f6", "\u00f2", "\u00f3", "\u00f5", "\u00f8", "\u014d", "\u00ba"], ["p", "0"]], [["q", "@"], ["s", "#"], ["d", "\u20ac"], ["f", "_"], ["g", "&"], ["h", "-"], ["j", "+"], ["k", "("], ["l", ")"], ["m", "/"]], [["w", "*"], ["x", "\""], ["c", "\u00e7", "\u0107", "\u010d"], ["v", ":"], ["b", ";"], ["n", "!"], ["'", "?", "\u2018", "\u2019", "<", ">"]], [[",", ";", "\ud83d\ude00", "\ud83d\ude42", "\ud83d\ude09", "\ud83d\udc4d", "\u2764"], [" "], [".", "?", "!", ",", "-", ":", "'", "@", "\u2026"]]]}, {"level": "shift", "mode": "latched", "rows": [[["A", "1", "\u00c0", "\u00c2", "%", "\u00c6", "\u00c1", "\u00c4", "\u00c3", "\u00c5", "\u0100", "\u00aa"], ["Z", "2"], ["E", "3", "\u00c9", "\u00c8", "\u00ca", "\u00cb", "%", "\u0118", "\u0116", "\u0112"], ["R", "4"], ["T", "5"], ["Y", "6", "%", "\u0178"], ["U", "7", "\u00d9", "\u00db", "%", "\u00dc", "\u00da", "\u016a"], ["I", "8", "\u00ce", "%", "\u00cf", "\u00cc", "\u00cd", "\u012e", "\u012a"], ["O", "9", "\u00d4", "\u0152", "%", "\u00d6", "\u00d2", "\u00d3", "\u00d5", "\u00d8", "\u014c", "\u00ba"], ["P", "0"]], [["Q", "@"], ["S", "#"], ["D", "\u20ac"], ["F", "_"], ["G", "&"], ["H", "-"], ["J", "+"], ["K", "("], ["L", ")"], ["M", "/"]], [["W", "*"], ["X", "\""], ["C", "\u00e7", "\u00c7", "\u0106", "\u010c"], ["V", ":"], ["B", ";"], ["N", "!"], ["'", "?", "\u2018", "\u2019", "<", ">"]], [[",", ";", "\ud83d\ude00", "\ud83d\ude42", "\ud83d\ude09", "\ud83d\udc4d", "\u2764"], [" "], [".", "?", "!", ",", "-", ":", "'", "@", "\u2026"]]]}, {"level": "opt", "mode": "locked", "rows": [[["1", "\u00b9", "\u00bd", "\u2153", "\u00bc", "\u215b"], ["2", "\u00b2", "\u2154"], ["3", "\u00b3", "\u00be", "\u215c"], ["4", "\u2074"], ["5", "\u215d"], ["6"], ["7", "\u215e"], ["8"], ["9"], ["0", "\u207f", "\u2205"]], [["@"], ["#"], ["\u20ac", "\u00a2", "\u00a3", "$", "\u00a5", "\u20b1"], ["%", "\u2030"], ["&"], ["-", "_", "\u2013", "\u2014", "\u00b7"], ["+", "\u00b1"], ["(", "<", "{", "["], [")", ">", "}", "]"]], [["*", "\u2020", "\u2021", "\u2605"], ["\"", "\u201c", "\u201d", "\u00ab", "\u00bb"], ["'", "\u2018", "\u2019", "<", ">"], [":"], [";"], ["!", "\u00a1"], ["?", "\u00bf"]], [["_"], ["/"], [" "], [","], [".", "\u2026"]]]}, {"level": "opt+shift", "mode": "locked", "rows": [[["~"], ["`"], ["|"], ["\u2022", "\u266a", "\u2665", "\u2660", "\u2666", "\u2663"], ["\u221a"], ["\u03a0", "\u03c0"], ["\u00f7"], ["\u00d7"], ["\u00b6", "\u00a7"], ["\u2206"]], [["\u00a3"], ["\u00a5"], ["$", "\u00a2"], ["\u00a2"], ["^", "\u2191", "\u2193", "\u2190", "\u2192"], ["\u00b0", "\u2032", "\u2033"], ["=", "\u2260", "\u2248", "\u221e"], ["{"], ["}"]], [["\\"], ["\u00a9"], ["\u00ae"], ["\u2122"], ["\u2105"], ["["], ["]"]], [["<", "<", "\u2264", "\u00ab"], [">", ">", "\u2265", "\u00bb"], [" "], [","], [".", "\u2026"]]]}], "locale": "fr", "name": "Fa\u00e7on Android"}, "pave-numerique": {"levels": [{"level": "", "mode": "default", "rows": [[["1"], ["2"], ["3"], ["+", "\u00b1"], ["-", "\u2212"]], [["4"], ["5"], ["6"], ["*", "\u00d7"], ["/", "\u00f7"]], [["7"], ["8"], ["9"], ["(", "["], [")", "]"]], [[",", ";"], ["0"], [" "], [".", ":"], ["=", "%", "\u20ac"]]]}, {"level": "shift", "mode": "latched", "rows": [[["!"], ["@"], ["#"], ["$"], ["%"]], [["^"], ["&"], ["|"], ["~"], ["\\"]], [["<"], [">"], ["{"], ["}"], ["_"]], [["'"], ["\""], [" "], ["?"], ["\u20ac"]]]}, {"level": "opt", "mode": "locked", "rows": [[["a", "\u00e0", "\u00e2", "%", "\u00e6", "\u00e1", "\u00e4", "\u00e3", "\u00e5", "\u0101", "\u00aa"], ["z"], ["e", "\u00e9", "\u00e8", "\u00ea", "\u00eb", "%", "\u0119", "\u0117", "\u0113"], ["r"], ["t"], ["y", "%", "\u00ff"], ["u", "\u00f9", "\u00fb", "%", "\u00fc", "\u00fa", "\u016b"], ["i", "\u00ee", "%", "\u00ef", "\u00ec", "\u00ed", "\u012f", "\u012b"], ["o", "\u00f4", "\u0153", "%", "\u00f6", "\u00f2", "\u00f3", "\u00f5", "\u00f8", "\u014d", "\u00ba"], ["p"]], [["q"], ["s"], ["d"], ["f"], ["g"], ["h"], ["j"], ["k"], ["l"], ["m"]], [["w"], ["x"], ["c", "\u00e7", "\u0107", "\u010d"], ["v"], ["b"], ["n"], ["'", "\u2018", "\u2019", "<", ">"]], [[","], [" "], [".", "#", "!", ",", "?", "-", ":", "'", "@"]]]}, {"level": "opt+shift", "mode": "locked", "rows": [[["A", "\u00c0", "\u00c2", "%", "\u00c6", "\u00c1", "\u00c4", "\u00c3", "\u00c5", "\u0100", "\u00aa"], ["Z"], ["E", "\u00c9", "\u00c8", "\u00ca", "\u00cb", "%", "\u0118", "\u0116", "\u0112"], ["R"], ["T"], ["Y", "%", "\u0178"], ["U", "\u00d9", "\u00db", "%", "\u00dc", "\u00da", "\u016a"], ["I", "\u00ce", "%", "\u00cf", "\u00cc", "\u00cd", "\u012e", "\u012a"], ["O", "\u00d4", "\u0152", "%", "\u00d6", "\u00d2", "\u00d3", "\u00d5", "\u00d8", "\u014c", "\u00ba"], ["P"]], [["Q"], ["S"], ["D"], ["F"], ["G"], ["H"], ["J"], ["K"], ["L"], ["M"]], [["W"], ["X"], ["C", "\u00c7", "\u0106", "\u010c"], ["V"], ["B"], ["N"], ["'", "\u2018", "\u2019", "<", ">"]], [[","], [" "], [".", "#", "!", ",", "?", "-", ":", "'", "@"]]]}], "locale": "fr", "name": "Pav\u00e9 num\u00e9rique"}, "programmeur": {"levels": [{"level": "", "mode": "default", "rows": [[["a", "1", "\u00e0", "\u00e2", "%", "\u00e6", "\u00e1", "\u00e4", "\u00e3", "\u00e5", "\u0101", "\u00aa"], ["z", "2"], ["e", "3", "\u00e9", "\u00e8", "\u00ea", "\u00eb", "%", "\u0119", "\u0117", "\u0113"], ["r", "4"], ["t", "5"], ["y", "6", "%", "\u00ff"], ["u", "7", "\u00f9", "\u00fb", "%", "\u00fc", "\u00fa", "\u016b"], ["i", "8", "\u00ee", "%", "\u00ef", "\u00ec", "\u00ed", "\u012f", "\u012b"], ["o", "9", "\u00f4", "\u0153", "%", "\u00f6", "\u00f2", "\u00f3", "\u00f5", "\u00f8", "\u014d", "\u00ba"], ["p", "0"]], [["q", "{"], ["s", "}"], ["d", "["], ["f", "]"], ["g", "("], ["h", ")"], ["j", "<"], ["k", ">"], ["l", "="], ["m", "$"]], [["w", "*"], ["x", "&"], ["c", "|", "\u00e7", "\u0107", "\u010d"], ["v", "!"], ["b", "~"], ["n", "`"], ["'", "\"", "\u2018", "\u2019", "<", ">"]], [[",", ";"], ["-", "_", "=", "+"], [" "], ["/", "\\", "|"], [".", ":", "!", "?", "#", "@"]]]}, {"level": "shift", "mode": "latched", "rows": [[["A", "1", "\u00c0", "\u00c2", "%", "\u00c6", "\u00c1", "\u00c4", "\u00c3", "\u00c5", "\u0100", "\u00aa"], ["Z", "2"], ["E", "3", "\u00c9", "\u00c8", "\u00ca", "\u00cb", "%", "\u0118", "\u0116", "\u0112"], ["R", "4"], ["T", "5"], ["Y", "6", "%", "\u0178"], ["U", "7", "\u00d9", "\u00db", "%", "\u00dc", "\u00da", "\u016a"], ["I", "8", "\u00ce", "%", "\u00cf", "\u00cc", "\u00cd", "\u012e", "\u012a"], ["O", "9", "\u00d4", "\u0152", "%", "\u00d6", "\u00d2", "\u00d3", "\u00d5", "\u00d8", "\u014c", "\u00ba"], ["P", "0"]], [["Q", "{"], ["S", "}"], ["D", "["], ["F", "]"], ["G", "("], ["H", ")"], ["J", "<"], ["K", ">"], ["L", "="], ["M", "$"]], [["W", "*"], ["X", "&"], ["C", "|", "\u00c7", "\u0106", "\u010c"], ["V", "!"], ["B", "~"], ["N", "`"], ["'", "\"", "\u2018", "\u2019", "<", ">"]], [[",", ";"], ["-", "_", "=", "+"], [" "], ["/", "\\", "|"], [".", ":", "!", "?", "#", "@"]]]}, {"level": "opt", "mode": "locked", "rows": [[["1", "\u00b9", "\u00bd", "\u2153", "\u00bc", "\u215b"], ["2", "\u00b2", "\u2154"], ["3", "\u00b3", "\u00be", "\u215c"], ["4", "\u2074"], ["5", "\u215d"], ["6"], ["7", "\u215e"], ["8"], ["9"], ["0", "\u207f", "\u2205"]], [["@"], ["#"], ["\u20ac", "\u00a2", "\u00a3", "$", "\u00a5", "\u20b1"], ["%", "\u2030"], ["&"], ["-", "_", "\u2013", "\u2014", "\u00b7"], ["+", "\u00b1"], ["(", "<", "{", "["], [")", ">", "}", "]"]], [["*", "\u2020", "\u2021", "\u2605"], ["\"", "\u201c", "\u201d", "\u00ab", "\u00bb"], ["'", "\u2018", "\u2019", "<", ">"], [":"], [";"], ["!", "\u00a1"], ["?", "\u00bf"]], [["_"], ["/"], [" "], [","], [".", "\u2026"]]]}, {"level": "opt+shift", "mode": "locked", "rows": [[["~"], ["`"], ["|"], ["\u2022", "\u266a", "\u2665", "\u2660", "\u2666", "\u2663"], ["\u221a"], ["\u03a0", "\u03c0"], ["\u00f7"], ["\u00d7"], ["\u00b6", "\u00a7"], ["\u2206"]], [["\u00a3"], ["\u00a5"], ["$", "\u00a2"], ["\u00a2"], ["^", "\u2191", "\u2193", "\u2190", "\u2192"], ["\u00b0", "\u2032", "\u2033"], ["=", "\u2260", "\u2248", "\u221e"], ["{"], ["}"]], [["\\"], ["\u00a9"], ["\u00ae"], ["\u2122"], ["\u2105"], ["["], ["]"]], [["<", "<", "\u2264", "\u00ab"], [">", ">", "\u2265", "\u00bb"], [" "], [","], [".", "\u2026"]]]}], "locale": "fr", "name": "Programmeur"}, "terminal-sailfish": {"levels": [{"level": "", "mode": "default", "rows": [[["a", "1"], ["z", "2"], ["e", "3"], ["r", "4"], ["t", "5"], ["y", "6"], ["u", "7"], ["i", "8"], ["o", "9"], ["p", "0"]], [{"symbol": "KEY_TAB", "label": "\u2b7e", "style": "sys"}, ["q", "{"], ["s", "}"], ["d", "["], ["f", "]"], ["g", "("], ["h", ")"], ["j", "<"], ["k", ">"], ["l", "="], ["m", "$"]], [{"symbol": "KEY_ESC", "label": "\u00c9chap", "style": "sys"}, ["w", "~"], ["x", "`"], ["c", "^"], ["v", "'"], ["b", "\""], ["n", "&"]], [["-", "_", "+", "="], ["/", "\\", "~"], [" "], ["|", "&", ">", "<"], [".", ":", ";", ",", "*", "?"]]]}, {"level": "shift", "mode": "latched", "rows": [[["A", "1"], ["Z", "2"], ["E", "3"], ["R", "4"], ["T", "5"], ["Y", "6"], ["U", "7"], ["I", "8"], ["O", "9"], ["P", "0"]], [{"symbol": "KEY_TAB", "label": "\u2b7e", "style": "sys"}, ["Q", "{"], ["S", "}"], ["D", "["], ["F", "]"], ["G", "("], ["H", ")"], ["J", "<"], ["K", ">"], ["L", "="], ["M", "$"]], [{"symbol": "KEY_ESC", "label": "\u00c9chap", "style": "sys"}, ["W", "~"], ["X", "`"], ["C", "^"], ["V", "'"], ["B", "\""], ["N", "&"]], [["-", "_", "+", "="], ["/", "\\", "~"], [" "], ["|", "&", ">", "<"], [".", ":", ";", ",", "*", "?"]]]}, {"level": "opt", "mode": "locked", "rows": [[["1"], ["2"], ["3"], ["4"], ["5"], ["6"], ["7"], ["8"], ["9"], ["0"]], [{"symbol": "KEY_TAB", "label": "\u2b7e", "style": "sys"}, ["!"], ["@"], ["#"], ["$"], ["%"], ["^"], ["&"], ["*"], ["("], [")"]], [{"symbol": "KEY_ESC", "label": "\u00c9chap", "style": "sys"}, ["-"], ["_"], ["="], ["+"], ["["], ["]"], ["{"], ["}"]], [["<"], ["|"], [" "], [">"], [";", ":"]]]}, {"level": "opt+shift", "mode": "locked", "rows": [[{"symbol": "KEY_F1", "label": "F1"}, {"symbol": "KEY_F2", "label": "F2"}, {"symbol": "KEY_F3", "label": "F3"}, {"symbol": "KEY_F4", "label": "F4"}, {"symbol": "KEY_F5", "label": "F5"}, {"symbol": "KEY_F6", "label": "F6"}, {"symbol": "KEY_F7", "label": "F7"}, {"symbol": "KEY_F8", "label": "F8"}, {"symbol": "KEY_F9", "label": "F9"}, {"symbol": "KEY_F10", "label": "F10"}], [{"symbol": "KEY_HOME", "label": "D\u00e9but", "style": "sys"}, {"symbol": "KEY_PAGEUP", "label": "PgPr\u00e9c", "style": "sys"}, {"symbol": "KEY_UP", "label": "\u2191", "style": "sys"}, {"symbol": "KEY_PAGEDOWN", "label": "PgSuiv", "style": "sys"}, {"symbol": "KEY_END", "label": "Fin", "style": "sys"}, ["~"], ["`"], ["'"], ["\""]], [{"symbol": "KEY_LEFT", "label": "\u2190", "style": "sys"}, {"symbol": "KEY_DOWN", "label": "\u2193", "style": "sys"}, {"symbol": "KEY_RIGHT", "label": "\u2192", "style": "sys"}, {"symbol": "KEY_DELETE", "label": "Suppr", "style": "sys"}, ["\\"], ["?"], ["!"]], [["<"], [">"], [" "], [","], ["."]]]}], "locale": "fr", "name": "Terminal fa\u00e7on Sailfish"}};let o=[];const k=t=>t.strings?t.strings[0]:(t.label||t.iconName.slice(0,12));
+for(const n in S){const r=convertir(S[n]);o.push('## '+n+' terminal='+pourTerminal(S[n]));
+ for(const l of r.levels){const w=l.rows.map(x=>x.reduce((a,t)=>a+t.width,0));o.push('['+l.level+'] largeurs '+w.join(' '));
+  if(l.rows.flat().some(t=>!(t.width>0)||t.width*4%1))o.push('ERREUR largeur');
+  for(const x of l.rows)o.push('   '+x.map(t=>k(t)+(t.width!=1?':'+t.width:'')).join(' '));}}
+for(const m of [{levels:[{level:'',rows:[['a']]}]},{levels:[{level:'',rows:[[['a'],['b']]]}]},{},null]){try{o.push(JSON.stringify(convertir(m)).slice(0,200))}catch(e){o.push('refus: '+e.message)}}
+document.body.innerText=o.join('\n');</script>

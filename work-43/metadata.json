@@ -1,0 +1,13 @@
+{
+  "uuid": "linux-mobile-shell-3-43@alfly-alyx.github.io",
+  "name": "Linux Mobile Shell 3",
+  "description": "Portrait launcher, open applications and home folders for the installed GNOME Mobile 43 fork",
+  "shell-version": [
+    "43"
+  ],
+  "version": 2,
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ]
+}

@@ -1,0 +1,179 @@
+#!/bin/sh
+# Lanceur de la session « Linux Mobile Shell 3 ».
+# Choisit le GNOME Shell qui peut vraiment tourner sur ce systeme, sinon
+# s'arrete proprement : on revient a l'ecran de connexion (Phosh disponible).
+#   linux-mobile-shell-3-lancer --detecter   affiche le choix sans rien lancer
+#   linux-mobile-shell-3-lancer --verifier   demarre vraiment le bureau, mais sans ecran
+#                                    et a cote du bureau en cours, puis l'arrete
+#   linux-mobile-shell-3-lancer --ouvrir     ouvre la session (fichier wayland-sessions)
+# Variables d'essai : LMS3_RACINE (faux /), LMS3_ETAT (dossier d'etat).
+set -u
+R=${LMS3_RACINE:-}
+ETAT=${LMS3_ETAT:-${XDG_STATE_HOME:-${HOME:-/nonexistent}/.local/state}/linux-mobile-shell-3}
+EXT=$R/usr/share/gnome-shell/extensions
+MAX_ECHECS=2      # demarrages rates de suite avant de refuser
+# Mode de session a nous (/usr/share/gnome-shell/modes) : il charge l'extension meme
+# si GNOME a coupe les extensions. Mode introuvable : GNOME Shell prend « user ».
+MODE=linux-mobile-shell-3
+DELAI=60          # un arret en moins de 60 s avec une erreur = demarrage rate
+
+dire() { echo "linux-mobile-shell-3: $*" >&2; }
+
+env_moteur() { # $1 = prefixe du moteur ; vide = GNOME Shell du systeme
+    [ -n "$1" ] || return 0
+    m=$1
+    libs=$m/lib types=$m/lib/girepository-1.0
+    for d in "$m"/lib/mutter-* "$m"/lib/gnome-shell; do
+        [ -d "$d" ] && libs=$libs:$d types=$types:$d
+    done
+    export LD_LIBRARY_PATH="$libs" GI_TYPELIB_PATH="$types"
+    export GSETTINGS_SCHEMA_DIR="$m/share/glib-2.0/schemas"
+    # Valeurs d'origine : l'extension les rend aux applications (cleanAppEnv).
+    export LMS3_MOTEUR="$m" LMS3_XDG_DATA_DIRS="${XDG_DATA_DIRS:-}"
+    export XDG_DATA_DIRS="$m/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+}
+
+services_moteur() { # $1 = prefixe du moteur. D-Bus ne cherche pas dans /opt : sans ces
+    # fichiers, le service de notifications du moteur ne demarre jamais.
+    SERVICES=
+    [ -n "$1" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$1/share/dbus-1/services" ] || return 0
+    s=$XDG_RUNTIME_DIR/dbus-1/services
+    mkdir -p "$s" 2>/dev/null || return 0
+    for f in "$1"/share/dbus-1/services/*.service; do
+        [ -f "$f" ] && [ ! -e "$s/${f##*/}" ] || continue
+        sed "s|^Exec=|Exec=/usr/bin/env LD_LIBRARY_PATH=$LD_LIBRARY_PATH GI_TYPELIB_PATH=$GI_TYPELIB_PATH GSETTINGS_SCHEMA_DIR=$GSETTINGS_SCHEMA_DIR |" \
+            "$f" > "$s/${f##*/}" && SERVICES="$SERVICES ${f##*/}"
+    done
+    recharger_dbus
+}
+recharger_dbus() {
+    dbus-send --session --type=method_call --dest=org.freedesktop.DBus / \
+        org.freedesktop.DBus.ReloadConfig 2>/dev/null || :
+}
+retirer_services() { # ils ne doivent pas rester pour Phosh
+    [ -n "$SERVICES" ] || return 0
+    for f in $SERVICES; do rm -f "$XDG_RUNTIME_DIR/dbus-1/services/$f"; done
+    recharger_dbus
+}
+
+version_de() { # affiche la version majeure, ou rien si le moteur ne marche pas
+    (
+        env_moteur "$1"
+        bin=$1/bin/gnome-shell; [ -n "$1" ] || bin=$R/usr/bin/gnome-shell
+        [ -x "$bin" ] || exit 1
+        # Mauvais processeur ou bibliotheque absente : --version echoue.
+        v=$(timeout 20 "$bin" --version 2>/dev/null) || exit 1
+        echo "$v" | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p'
+    )
+}
+
+manquants() { # modules exiges par le moteur et absents du systeme
+    while read -r n; do
+        for t in "$1"/lib/girepository-1.0 "$R"/usr/lib/girepository-1.0 "$R"/usr/lib64/girepository-1.0 "$R"/usr/lib/*/girepository-1.0; do
+            [ ! -f "$t/$n.typelib" ] || continue 2
+        done
+        printf '%s ' "$n"
+    done < "$1/share/linux-mobile-shell-3/modules"
+}
+
+detecter() { # affiche "<version>|<prefixe>" ; moteurs fournis, recent d'abord
+    liste=$(ls -d "$R"/opt/linux-mobile-shell-3-* 2>/dev/null | sort -t- -k3 -rn)
+    for m in $liste ''; do
+        nom=${m:-systeme}
+        v=$(version_de "$m") || v=
+        if [ -z "$v" ]; then dire "$nom : absent ou incompatible"; continue; fi
+        if [ ! -f "$EXT/linux-mobile-shell-3-$v@alfly-alyx.github.io/metadata.json" ]; then
+            dire "$nom : GNOME $v, pas d'extension pour cette version"; continue
+        fi
+        if [ -f "$m/share/linux-mobile-shell-3/modules" ]; then
+            abs=$(manquants "$m")
+            if [ -n "$abs" ]; then dire "$nom : GNOME $v, modules manquants : $abs"; continue; fi
+        fi
+        dire "$nom : GNOME $v retenu"
+        echo "$v|$m"; return 0
+    done
+    return 1
+}
+
+verifier() { # reussi seulement si GNOME Shell annonce son demarrage complet
+    choix=$(detecter) || return 1
+    moteur=${choix#*|}
+    bin=$moteur/bin/gnome-shell; [ -n "$moteur" ] || bin=$R/usr/bin/gnome-shell
+    j=$(mktemp) || return 1
+    (
+        env_moteur "$moteur"
+        unset WAYLAND_DISPLAY DISPLAY
+        export GSETTINGS_BACKEND=memory XDG_CURRENT_DESKTOP=LinuxMobileShell3:GNOME
+        exec setsid timeout 90 dbus-run-session -- "$bin" --headless --no-x11 --mode="$MODE" \
+            --wayland-display linux-mobile-shell-3-verif --virtual-monitor 360x720
+    ) > "$j" 2>&1 &
+    p=$! ok=1
+    while kill -0 "$p" 2>/dev/null; do
+        if grep -q 'GNOME Shell started at' "$j"; then ok=0; break; fi
+        sleep 1
+    done
+    # setsid : un groupe a part, sous Debian comme sous Alpine ; on arrete tout ce qu'il contient.
+    kill -TERM -"$p" 2>/dev/null; sleep 2; kill -KILL -"$p" 2>/dev/null; wait "$p" 2>/dev/null
+    if [ $ok = 0 ] && grep -q 'linux-mobile-shell-3.*\(Error\|rror:\)' "$j"; then ok=1; fi
+    if [ $ok = 0 ]; then dire "demarrage sans ecran reussi"
+    else dire "demarrage sans ecran rate :"; grep -vE 'viewport|stage views|^$' "$j" | tail -15 >&2; fi
+    rm -f "$j"; return $ok
+}
+
+# Ancien nom (gnome-mobile-photo, jusqu'a la 1.2.1) : les reglages de l'utilisateur sont
+# repris une fois, a la premiere ouverture. L'ancien dossier reste en place.
+reprendre_reglages() {
+    [ -n "${HOME:-}" ] || return 0
+    c=${XDG_CONFIG_HOME:-$HOME/.config}
+    [ -d "$c/gnome-mobile-photo" ] && [ ! -e "$c/linux-mobile-shell-3" ] || return 0
+    cp -a "$c/gnome-mobile-photo" "$c/linux-mobile-shell-3" 2>/dev/null && dire "reglages repris de $c/gnome-mobile-photo"
+}
+case "${1:-}" in --detecter|--verifier) ;; *) reprendre_reglages ;; esac
+
+case "${1:-}" in
+    --detecter) detecter; exit $? ;;
+    --verifier) verifier; exit $? ;;
+    --ouvrir) # commande de la session : GNOME 49 n'a plus que systemd pour la monter
+        if gnome-session --help 2>/dev/null | grep -q -- --builtin; then
+            export GNOME_SESSION_DISABLE_SYSTEMD=1
+            exec gnome-session --session=linux-mobile-shell-3 --builtin
+        fi
+        exec gnome-session --session=linux-mobile-shell-3 ;;
+esac
+
+mkdir -p "$ETAT"
+echecs=$(cat "$ETAT/echecs" 2>/dev/null || echo 0)
+if [ "$echecs" -ge "$MAX_ECHECS" ]; then
+    # Un seul refus, puis un nouvel essai : pas besoin de terminal pour s'en sortir.
+    echo $((MAX_ECHECS - 1)) > "$ETAT/echecs"
+    dire "$echecs demarrages rates de suite : session refusee cette fois. La rouvrir fait un nouvel essai."
+    exit 1
+fi
+choix=$(detecter 2>"$ETAT/detection.log") || { cat "$ETAT/detection.log" >&2; exit 1; }
+moteur=${choix#*|}
+env_moteur "$moteur"
+services_moteur "$moteur"
+bin=$moteur/bin/gnome-shell; [ -n "$moteur" ] || bin=$R/usr/bin/gnome-shell
+
+# Compte comme rate tant qu'il n'est pas prouve bon (tient aussi si on est tue).
+# Une demande d'arret (extinction, fermeture de session) n'est pas un echec.
+rendre() { echo "$echecs" > "$ETAT/echecs"; }
+demande=
+trap 'demande=1' TERM HUP INT
+echo $((echecs + 1)) > "$ETAT/echecs"
+( trap - TERM HUP INT; sleep "$DELAI"; echo 0 > "$ETAT/echecs" ) &
+minuteur=$!
+# Session ouverte sans mot de passe par phosh.service : elle doit demarrer verrouillee.
+# Avec greetd ou un autre ecran de connexion, le mot de passe vient d'etre donne.
+if systemctl -q is-active linux-mobile-shell-3-verrou.service 2>/dev/null &&
+    systemctl -q is-active phosh.service 2>/dev/null; then export LMS3_VERROU=1; fi
+"$bin" --wayland --mode="$MODE"
+code=$?
+kill "$minuteur" 2>/dev/null
+retirer_services
+case $code in
+    0) echo 0 > "$ETAT/echecs" ;;
+    129|130|143) rendre ;;          # arrete par HUP, INT ou TERM
+    *) [ -z "$demande" ] || rendre ;;
+esac
+exit "$code"

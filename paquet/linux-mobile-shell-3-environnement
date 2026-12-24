@@ -1,0 +1,142 @@
+#!/usr/bin/gjs -m
+// Environnement : reglages du bureau Linux Mobile Shell 3 (demande d'Alyx, 24/12/2026).
+// Les Parametres du systeme n'acceptent pas de page ajoutee : cette petite appli au meme
+// style ecrit un fichier par reglage dans ~/.config/linux-mobile-shell-3/, que le bureau
+// relit aussitot (environment.js de l'extension). Sans fichier, tout reste d'origine.
+import Adw from 'gi://Adw?version=1';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk?version=4.0';
+import System from 'system';
+
+const DIR = GLib.build_filenamev([GLib.get_user_config_dir(), 'linux-mobile-shell-3']);
+// Valeurs et libelles ; le premier choix est celui d'origine, comme dans environment.js.
+const SIZES = [['normale', 'Normale'], ['petite', 'Petite'], ['grande', 'Grande']];
+const SCREENS = [['plasma', 'Plasma Mobile'], ['ubuntu', 'Ubuntu'], ['boutons', 'Deux boutons'],
+    ['windows', 'Windows Mobile']];
+const PREVIEWS = '/usr/share/linux-mobile-shell-3/apercus';
+
+function read(name, values, range = null) {
+    try {
+        const [, bytes] = GLib.file_get_contents(GLib.build_filenamev([DIR, name]));
+        const text = new TextDecoder().decode(bytes).trim();
+        if (values.includes(text)) return text;
+        if (range && /^[0-9]+$/.test(text)) return String(Math.max(range[0], Math.min(range[1], Number(text))));
+    } catch { /* reglage d'origine */ }
+    return values[0];
+}
+function write(name, value) {
+    try {
+        GLib.mkdir_with_parents(DIR, 0o755);
+        GLib.file_set_contents(GLib.build_filenamev([DIR, name]), `${value}\n`);
+    } catch (error) { logError(error, `Environnement : ${name}`); }
+}
+
+// Taille : trois tailles, ou un nombre de pixels (« Personnalisée »), dans les limites
+// que le bureau accepte (environment.js). Des cases à cocher et pas de liste déroulante :
+// au doigt, la liste déroulante de GTK 4.8 restait figée sur le téléphone (24/12/2026).
+function sizeRows(name, low, high, normal) {
+    const values = SIZES.map(([value]) => value);
+    const current = read(name, values, [low, high]);
+    const custom = !values.includes(current);
+    // Des boutons - et + seulement : un champ de saisie ferait sortir le clavier.
+    let pixels = custom ? Number(current) : normal;
+    const shown = new Gtk.Label({label: String(pixels), width_chars: 3});
+    const less = Gtk.Button.new_from_icon_name('list-remove-symbolic');
+    const more = Gtk.Button.new_from_icon_name('list-add-symbolic');
+    const spin = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER});
+    [less, shown, more].forEach(widget => spin.append(widget));
+    let first = null, own = null;
+    const step = delta => {
+        pixels = Math.max(low, Math.min(high, pixels + delta));
+        shown.label = String(pixels);
+        if (own.active) write(name, String(pixels));
+    };
+    less.connect('clicked', () => step(-2));
+    more.connect('clicked', () => step(2));
+    const order = ['petite', 'normale', 'grande'].map(value => SIZES.find(([v]) => v === value));
+    const rows = [...order, ['', 'Personnalisée']].map(([value, label]) => {
+        const check = new Gtk.CheckButton({valign: Gtk.Align.CENTER,
+            active: value ? value === current : custom});
+        if (first) check.set_group(first); else first = check;
+        const row = new Adw.ActionRow({title: label, activatable_widget: check});
+        row.add_prefix(check);
+        if (!value) {
+            own = check;
+            row.subtitle = `En pixels, de ${low} à ${high}`;
+            row.add_suffix(spin);
+            spin.sensitive = custom;
+        }
+        check.connect('toggled', () => {
+            if (!check.active) return;
+            spin.sensitive = !value;
+            write(name, value || String(pixels));
+        });
+        return row;
+    });
+    return rows;
+}
+
+// Ecran Eteindre : les quatre apercus, on touche celui qu'on veut.
+function screenChooser() {
+    const values = SCREENS.map(([value]) => value);
+    const current = read('ecran-eteindre', values);
+    const grid = new Gtk.Grid({column_spacing: 12, row_spacing: 12, column_homogeneous: true,
+        halign: Gtk.Align.CENTER, margin_top: 6});
+    let first = null;
+    SCREENS.forEach(([value, label], index) => {
+        const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+        const picture = Gtk.Picture.new_for_filename(`${PREVIEWS}/eteindre-${value}.png`);
+        picture.set_size_request(120, 240);
+        picture.can_shrink = true;
+        box.append(picture);
+        box.append(new Gtk.Label({label}));
+        const button = new Gtk.ToggleButton({child: box, active: value === current});
+        button.add_css_class('flat');
+        if (first) button.set_group(first); else first = button;
+        button.connect('toggled', () => { if (button.active) write('ecran-eteindre', value); });
+        grid.attach(button, index % 2, Math.floor(index / 2), 1, 1);
+    });
+    return grid;
+}
+
+function switchRow(title, subtitle, name, on, off) {
+    const row = new Adw.ActionRow({title, subtitle});
+    const toggle = new Gtk.Switch({valign: Gtk.Align.CENTER, active: read(name, [on, off]) === on});
+    toggle.connect('notify::active', () => write(name, toggle.active ? on : off));
+    row.add_suffix(toggle);
+    row.activatable_widget = toggle;
+    return row;
+}
+function group(title, rows) {
+    const box = new Adw.PreferencesGroup({title});
+    for (const row of rows) box.add(row);
+    return box;
+}
+
+const app = new Adw.Application({application_id: 'io.github.alfly_alyx.LinuxMobileShell3.Environnement',
+    flags: Gio.ApplicationFlags.DEFAULT_FLAGS});
+app.connect('activate', () => {
+    if (app.active_window) { app.active_window.present(); return; }
+    const page = new Adw.PreferencesPage();
+    page.add(group('Dock', [
+        switchRow('Visible sur l\u2019accueil', 'Caché, il apparaît en glissant depuis le bord gauche', 'dock-accueil', 'visible', 'cache'),
+    ]));
+    page.add(group('Taille des icônes du dock', sizeRows('taille-dock', 32, 64, 44)));
+    page.add(group('Barre de recherche', [
+        switchRow('Afficher', 'Sur l\u2019accueil et dans Activités', 'recherche', 'oui', 'non'),
+    ]));
+    page.add(group('Hauteur de la barre de recherche', sizeRows('taille-recherche', 28, 56, 38)));
+    const screens = new Adw.PreferencesGroup({title: 'Éteindre et redémarrer',
+        description: 'L\u2019écran montré par le bouton marche'});
+    screens.add(screenChooser());
+    page.add(screens);
+    const header = new Adw.HeaderBar({title_widget: new Adw.WindowTitle({title: 'Environnement'})});
+    const content = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+    content.append(header);
+    content.append(page);
+    const window = new Adw.ApplicationWindow({application: app, content, default_width: 360, default_height: 640,
+        title: 'Environnement'});
+    window.present();
+});
+app.run([System.programInvocationName, ...System.programArgs]);

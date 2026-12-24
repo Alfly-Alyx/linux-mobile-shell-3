@@ -1,0 +1,7 @@
+#!/bin/sh
+# Choisit le dessin de l'ecran Eteindre de Linux Mobile Shell 3. Effet immediat.
+F="${XDG_CONFIG_HOME:-$HOME/.config}/linux-mobile-shell-3/ecran-eteindre"
+case "$1" in
+plasma|ubuntu|boutons|windows) mkdir -p "${F%/*}" && printf '%s\n' "$1" > "$F" && echo "Écran Éteindre : $1" ;;
+*) echo "Usage : ecran-eteindre plasma|ubuntu|boutons|windows"; echo "Actuel : $(cat "$F" 2>/dev/null || echo plasma)"; [ -z "$1" ] ;;
+esac
