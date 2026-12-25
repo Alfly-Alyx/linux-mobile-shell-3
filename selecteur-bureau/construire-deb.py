@@ -26,9 +26,10 @@ def lire(nom):
 data = {
     "usr/bin/bascule-bureau": (lire("bascule-bureau"), 0o755),
     "usr/bin/selecteur-bureau": (lire("selecteur-bureau"), 0o755),
+    "usr/libexec/bascule-bureau-choisir": (lire("bascule-bureau-choisir"), 0o755),
     "usr/share/applications/selecteur-bureau.desktop": (lire("selecteur-bureau.desktop"), 0o644),
     "usr/share/polkit-1/actions/org.local.bascule-bureau.policy": (
-        lire("org.local.bascule-bureau.policy").replace(b"/usr/local/bin/bascule-bureau", b"/usr/bin/bascule-bureau"), 0o644),
+        lire("org.local.bascule-bureau.policy").replace(b"/usr/local/", b"/usr/"), 0o644),
     "usr/share/icons/hicolor/scalable/apps/selecteur-bureau.svg": (lire("selecteur-bureau.svg"), 0o644),
     f"usr/share/doc/{NOM}/LISEZ-MOI.md": (lire("LISEZ-MOI.md"), 0o644),
 }

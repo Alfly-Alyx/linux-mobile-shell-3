@@ -2,6 +2,7 @@
     "parentMode": "user",
     "enabledExtensions": ["linux-mobile-shell-3-43@alfly-alyx.github.io", "linux-mobile-shell-3-48@alfly-alyx.github.io", "linux-mobile-shell-3-49@alfly-alyx.github.io"],
     "showWelcomeDialog": false,
+    "components": ["polkitAgent", "keyring", "networkAgent"],
     "panel": {
         "left": ["appMenu"],
         "center": ["dateMenu"],

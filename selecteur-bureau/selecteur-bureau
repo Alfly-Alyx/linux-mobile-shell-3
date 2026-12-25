@@ -15,6 +15,20 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 ICI = os.path.dirname(os.path.realpath(__file__))
 BASCULE = shutil.which("bascule-bureau") or os.path.join(ICI, "bascule-bureau")
+# Passer a un bureau installe : permis sans mot de passe a la session ouverte sur
+# l'appareil (polkit), la confirmation se fait dans l'appli (Alyx, 24/12/2026).
+CHOISIR = next((c for c in (os.path.join(os.path.dirname(ICI), "libexec", "bascule-bureau-choisir"),
+                            "/usr/libexec/bascule-bureau-choisir", "/usr/local/libexec/bascule-bureau-choisir")
+                if os.access(c, os.X_OK)), None)
+
+STYLE = b"""
+.voile { background-color: rgba(0, 0, 0, 0.5); }
+.carte { background-color: @theme_base_color; border-radius: 18px; padding: 22px 20px 20px 20px;
+         box-shadow: 0 3px 14px rgba(0, 0, 0, 0.35); }
+.carte-titre { font-size: 1.3em; font-weight: bold; }
+.carte-texte { opacity: 0.8; }
+.carte button { min-height: 44px; border-radius: 12px; padding: 0 12px; }
+"""
 
 
 def lancer(*args, root=False):
@@ -25,6 +39,17 @@ def lancer(*args, root=False):
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
+def changer(id_, maintenant):
+    """Change le bureau par defaut ; sans mot de passe si l'action restreinte existe."""
+    if os.geteuid() == 0:
+        return lancer("choisir", id_, *(["--maintenant"] if maintenant else []))
+    if CHOISIR:
+        r = subprocess.run(["pkexec", CHOISIR, id_, *(["--maintenant"] if maintenant else [])],
+                           capture_output=True, text=True)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    return lancer("choisir", id_, *(["--maintenant"] if maintenant else []), root=True)
+
+
 class Fenetre(Gtk.Window):
     def __init__(self):
         super().__init__(title="Changer de bureau")
@@ -32,9 +57,19 @@ class Fenetre(Gtk.Window):
         self.set_icon_name("selecteur-bureau")
         self.connect("destroy", Gtk.main_quit)
 
+        css = Gtk.CssProvider()
+        css.load_from_data(STYLE)
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        # La confirmation est dans la fenetre, par-dessus la liste : meme rendu sous
+        # tous les bureaux (Phosh, GNOME Shell, Plasma...), sans fenetre systeme.
+        calque = Gtk.Overlay()
+        self.add(calque)
         boite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         boite.set_border_width(16)
-        self.add(boite)
+        calque.add(boite)
+        self.confirmation = self.carte_confirmation()
+        calque.add_overlay(self.confirmation)
 
         titre = Gtk.Label(xalign=0)
         titre.set_markup("<big><b>Bureau par défaut</b></big>")
@@ -61,6 +96,7 @@ class Fenetre(Gtk.Window):
         self.etat = Gtk.Label(xalign=0, wrap=True, selectable=True)
         boite.pack_start(self.etat, False, False, 0)
 
+        self.choisi = None
         self.remplir()
 
     def remplir(self):
@@ -88,23 +124,97 @@ class Fenetre(Gtk.Window):
             lab.set_markup(f"<b>{GLib.markup_escape_text(nom)}</b>\n"
                            f"<small>{GLib.markup_escape_text(id_)} · {type_}</small>")
             h.pack_start(lab, True, True, 0)
+            row.actuel = id_ == actuel
             if id_ == actuel:
                 h.pack_end(Gtk.Image.new_from_icon_name("object-select-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
             row.add(h)
             self.liste.add(row)
         self.liste.show_all()
 
+    def carte_confirmation(self):
+        voile = Gtk.EventBox(no_show_all=True)
+        voile.get_style_context().add_class("voile")
+        voile.connect("button-press-event", lambda *_: True)  # rien ne passe dessous
+        carte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                        halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin=24)
+        carte.set_size_request(280, -1)
+        carte.get_style_context().add_class("carte")
+        self.titre_carte = Gtk.Label(xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER)
+        self.titre_carte.get_style_context().add_class("carte-titre")
+        self.texte_carte = Gtk.Label(xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=28)
+        self.texte_carte.get_style_context().add_class("carte-texte")
+        # Pendant une bascule immediate : l'ecran s'eteint quelques secondes, ce texte reste
+        # visible jusque-la a la place des boutons.
+        self.attente = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=8, no_show_all=True)
+        self.tourne = Gtk.Spinner()
+        self.attente.pack_start(self.tourne, False, False, 0)
+        self.attente.pack_start(Gtk.Label(label="L'écran va se relancer…"), False, False, 0)
+        boutons = Gtk.Box(spacing=12, homogeneous=True, margin_top=12)
+        self.boutons = boutons
+        annuler = Gtk.Button(label="Annuler")
+        annuler.connect("clicked", lambda *_: self.fermer_carte())
+        self.bouton_changer = Gtk.Button(label="Changer")
+        self.bouton_changer.get_style_context().add_class("suggested-action")
+        self.bouton_changer.connect("clicked", lambda *_: self.confirmer())
+        boutons.pack_start(annuler, True, True, 0)
+        boutons.pack_start(self.bouton_changer, True, True, 0)
+        for w in (self.titre_carte, self.texte_carte, self.attente, boutons):
+            carte.pack_start(w, False, False, 0)
+        voile.add(carte)
+        return voile
+
+    def fermer_carte(self):
+        self.confirmation.hide()
+        self.tourne.stop()
+        self.attente.hide()
+        self.boutons.show()
+        self.choisi = None
+
     def sur_choix(self, _liste, row):
-        args = ["choisir", row.id_session]
-        if self.maintenant.get_active():
-            args.append("--maintenant")
-        self.etat.set_text(f"Bascule vers {row.nom}…")
+        maintenant = self.maintenant.get_active()
+        actuel = getattr(row, "actuel", False)
+        if actuel and not maintenant:
+            self.etat.set_text(f"{row.nom} est déjà le bureau par défaut.")
+            return
+        self.choisi = row
+        if actuel:
+            self.titre_carte.set_text(f"Relancer {row.nom} ?")
+        else:
+            self.titre_carte.set_text(f"Passer à {row.nom} ?")
+        if maintenant:
+            self.texte_carte.set_text("Les applis ouvertes seront fermées, puis l'écran se relancera.")
+            self.bouton_changer.set_label("Relancer" if actuel else "Changer")
+        else:
+            self.texte_carte.set_text(f"{row.nom} s'ouvrira au prochain démarrage.")
+            self.bouton_changer.set_label("Changer")
+        # no_show_all garde la carte cachee au show_all de la fenetre.
+        self.confirmation.get_child().show_all()
+        self.confirmation.show()
+        self.bouton_changer.grab_focus()
+
+    def confirmer(self):
+        row = self.choisi
+        if row is None:
+            return
+        maintenant = self.maintenant.get_active()
+        if maintenant:
+            self.titre_carte.set_text(f"Passage à {row.nom}…")
+            self.texte_carte.set_text("Les applis se ferment.")
+            self.boutons.hide()
+            self.attente.show_all()
+            self.tourne.start()
+        else:
+            self.fermer_carte()
+        self.etat.set_text(f"Passage à {row.nom}…")
         self.liste.set_sensitive(False)
-        # En arrière-plan : la fenêtre reste vivante pendant la demande de mot de passe.
-        threading.Thread(target=lambda: GLib.idle_add(self.fini, row.nom, *lancer(*args, root=True)),
+        # En arrière-plan : la fenêtre reste vivante pendant le changement.
+        threading.Thread(target=lambda: GLib.idle_add(self.fini, row.nom, maintenant, *changer(row.id_session, maintenant)),
                          daemon=True).start()
 
-    def fini(self, nom, code, sortie, err):
+    def fini(self, nom, maintenant, code, sortie, err):
+        if code == 0 and maintenant:
+            return  # l'ecran se relance : la carte d'attente reste jusqu'au bout
+        self.fermer_carte()
         self.liste.set_sensitive(True)
         if code == 0:
             self.etat.set_text(err or sortie or f"{nom} sera lancé par défaut.")

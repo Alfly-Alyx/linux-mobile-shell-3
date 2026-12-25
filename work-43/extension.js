@@ -90,12 +90,31 @@ function enable() {
     attempt(guardTouchWithoutActor, 'appui sans acteur');
     attempt(keepKeyboardOnPassword, 'clavier verrouille');
     startKeyboard();
+    attempt(() => Me.imports.diskComponents.start());
     try { Me.imports.mobileScale.apply(); } catch (error) { logError(error, 'LinuxMobileShell3 : echelle'); }
-    // 3 s au demarrage ; apres un deverrouillage GNOME est deja pret, et attendre
-    // laisserait voir le bureau d'origine.
-    const delay = Main.layoutManager._startingUp ? 3000 : 50;
-    source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
-        source = 0;
+    // Au demarrage : apres la fin du demarrage de GNOME (son animation deplace et agrandit
+    // l'interface). Un minuteur fixe ne suffit pas : apres une bascule depuis Phosh, un
+    // demarrage retarde de 25 s posait la mise en page trop tot (tiroir decale, pas de dock
+    // ni d'icone marche, gestes absents ; Librem 5, 24/12/2026). Apres un deverrouillage
+    // GNOME est deja pret, et attendre laisserait voir le bureau d'origine.
+    whenStarted(applyLayout);
+}
+let startedId = 0;
+// Un tour apres startup-complete (GNOME finit son propre travail sur ce signal) ;
+// presque tout de suite si GNOME a deja demarre.
+function whenStarted(callback) {
+    const later = ms => {
+        source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { source = 0; callback(); return GLib.SOURCE_REMOVE; });
+    };
+    if (!Main.layoutManager._startingUp) { later(50); return; }
+    startedId = Main.layoutManager.connect('startup-complete', () => {
+        Main.layoutManager.disconnect(startedId);
+        startedId = 0;
+        later(300);
+    });
+}
+function applyLayout() {
+    {
         try {
             const native = Main.panel.statusArea.activities;
             if (native) { activitiesVisible = native.container.visible; native.container.hide(); }
@@ -117,8 +136,7 @@ function enable() {
             logError(error, 'LinuxMobileShell343 October 8 enable');
             disable();
         }
-        return GLib.SOURCE_REMOVE;
-    });
+    }
 }
 // Chaque etape est independante : Photo.reset() doit toujours s'executer,
 // c'est lui qui rend le bureau GNOME d'origine.
@@ -128,6 +146,9 @@ function attempt(step, name = 'disable') {
 function disable() {
     if (source) GLib.source_remove(source);
     source = 0;
+    if (startedId) Main.layoutManager.disconnect(startedId);
+    startedId = 0;
+    attempt(() => Me.imports.diskComponents.stop());
     attempt(() => Me.imports.mobileScale.cancel());
     attempt(() => Photo.reset());
     attempt(() => Me.imports.environment.stop());

@@ -13,6 +13,7 @@ import * as PowerKey from './powerKey.js';
 import * as LaunchKeyboard from './launchKeyboard.js';
 import * as HiddenApps from './hiddenApps.js';
 import * as MobileScale from './mobileScale.js';
+import * as DiskComponents from './diskComponents.js';
 
 const attempt = (step, name) => { try { step(); } catch (error) { console.error(`LinuxMobileShell3 ${name}`, error); } };
 
@@ -56,10 +57,23 @@ export default class LinuxMobileShell3 extends Extension {
         this._enabled = true;
         attempt(lockAtStart, 'verrou au demarrage');
         startLock();
+        attempt(() => DiskComponents.start(), 'disques');
         attempt(() => MobileScale.apply(), 'echelle');
+        // Apres la fin du demarrage de GNOME : un minuteur fixe posait la mise en page trop
+        // tot quand le demarrage etait retarde (bascule depuis Phosh, Librem 5, 24/12/2026).
         // Apres un deverrouillage GNOME est deja pret : ne pas montrer le bureau d'origine.
-        const delay = Main.layoutManager._startingUp ? 2000 : 50;
-        this._source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+        const later = ms => {
+            this._source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => this._applyLayout());
+        };
+        if (!Main.layoutManager._startingUp) later(50);
+        else this._startedId = Main.layoutManager.connect('startup-complete', () => {
+            Main.layoutManager.disconnect(this._startedId);
+            this._startedId = 0;
+            later(300);
+        });
+    }
+    _applyLayout() {
+        {
             this._source = 0;
             try {
                 if (Main.layoutManager._checkIsPhone) {
@@ -111,7 +125,7 @@ export default class LinuxMobileShell3 extends Extension {
                 this.disable();
             }
             return GLib.SOURCE_REMOVE;
-        });
+        }
     }
     // Chaque etape est independante : Photo.reset() doit toujours s'executer,
     // c'est lui qui rend le bureau GNOME d'origine.
@@ -122,6 +136,9 @@ export default class LinuxMobileShell3 extends Extension {
         this._enabled = false;
         if (this._source) GLib.source_remove(this._source);
         this._source = 0;
+        if (this._startedId) Main.layoutManager.disconnect(this._startedId);
+        this._startedId = 0;
+        this._attempt(() => DiskComponents.stop());
         this._attempt(() => MobileScale.cancel());
         this._attempt(() => Photo.reset());
         this._attempt(() => Env.stop());

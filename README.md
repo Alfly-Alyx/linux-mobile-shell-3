@@ -71,16 +71,16 @@ All settings of the **Environnement** app are small text files in `~/.config/lin
 Download the packages for your device from the [releases](../../releases), then:
 
 ```sh
-sudo apt-get install ./linux-mobile-shell-3_0.9.0_arm64.deb
+sudo apt-get install ./linux-mobile-shell-3_0.9.3_arm64.deb
 ```
 
-On a Librem 5, Phosh starts by default and there is no session chooser. Install "Changer de bureau" (`selecteur-bureau_*_all.deb`, same release), then pick Linux Mobile Shell 3 in it, or:
+On a Librem 5, Phosh starts by default and there is no session chooser. Install "Changer de bureau" (`selecteur-bureau_*_all.deb`, same release), then pick Linux Mobile Shell 3 in it. The app asks for a confirmation in its own window, with no password, then restarts the screen on the chosen desktop. Or:
 
 ```sh
 sudo bascule-bureau choisir linux-mobile-shell-3 && sudo systemctl reboot
 ```
 
-Back to Phosh at any time with `sudo bascule-bureau choisir phosh`, or from the app.
+Back to Phosh at any time from the app, again without a password, or with `sudo bascule-bureau choisir phosh`. Without a password, the app can only switch the session open on the device to a desktop installed on the system.
 
 - One `.deb` per architecture (arm64 for the Librem 5, amd64 for x86). It contains GNOME Shell 43 and 48 engines and keeps the one that runs on the system (PureOS 11 or PureOS 12 "Dawn").
 - It adds a separate session, "Linux Mobile Shell 3": Phosh is neither replaced nor modified.
@@ -106,10 +106,10 @@ On a real phone, only the Librem 5 was tried. Fedora needs its **mobile** GNOME 
 sh paquet/construire-moteur.sh 43 /fab
 sh paquet/construire-moteur.sh 48 /fab
 # both /opt/linux-mobile-shell-3-* folders together in PureOS 12
-sh paquet/construire-deb.sh . 0.9.0 /opt/linux-mobile-shell-3-43 /opt/linux-mobile-shell-3-48
+sh paquet/construire-deb.sh . 0.9.3 /opt/linux-mobile-shell-3-43 /opt/linux-mobile-shell-3-48
 
-sh paquet/construire-rpm.sh . 0.9.0      # Fedora
-sh paquet/construire-apk.sh . 0.9.0      # postmarketOS
+sh paquet/construire-rpm.sh . 0.9.3      # Fedora
+sh paquet/construire-apk.sh . 0.9.3      # postmarketOS
 ```
 
 - Sources are taken at fixed commits and checked against `paquet/sources.sha256`.
@@ -121,7 +121,7 @@ sh paquet/construire-apk.sh . 0.9.0      # postmarketOS
 - `work-48`, `work-48-mobian`: older form for GNOME 48, files to lay over the [V-Shell](https://github.com/G-dH/vertical-workspaces) 51.0 extension. Not used by the packages.
 - `claviers`: "Claviers" app 1.2.0, to change the on-screen keyboard and its style, under Phosh and Linux Mobile Shell 3 (MIT license, see its folder).
 - `clavier-sailfish-fr`: Sailfish-like French keyboard for phosh-osk-stub.
-- `selecteur-bureau`: "Changer de bureau" app 0.2.1, to switch from one desktop to another.
+- `selecteur-bureau`: "Changer de bureau" app 0.3.1, to switch from one desktop to another without a password.
 - `paquet`: package building, launcher, session, locking, Environnement app and patches.
 - `outils-essai`: watch and drive the desktop in a container.
 
@@ -130,6 +130,7 @@ sh paquet/construire-apk.sh . 0.9.0      # postmarketOS
 - "Lock" needs GDM. Behind Phosh, `linux-mobile-shell-3-verrou.service` keeps it in the background.
 - On Fedora and postmarketOS, locking was tried with GDM only.
 - On Fedora, a moved icon sometimes goes back to its place.
+- Right after a desktop switch, SD cards and USB keys are mounted automatically once the system's disk service answers. A network share stuck at session start can delay that (60 s seen on the Librem 5); the interface itself does not wait.
 
 ## License
 
@@ -186,16 +187,16 @@ Les réglages de l'appli **Environnement** sont de petits fichiers texte dans `~
 Téléchargez les paquets de votre appareil dans les [versions publiées](../../releases), puis :
 
 ```sh
-sudo apt-get install ./linux-mobile-shell-3_0.9.0_arm64.deb
+sudo apt-get install ./linux-mobile-shell-3_0.9.3_arm64.deb
 ```
 
-Sur un Librem 5, Phosh démarre par défaut et il n'y a pas d'écran de choix de session. Installez « Changer de bureau » (`selecteur-bureau_*_all.deb`, même version publiée), puis choisissez-y Linux Mobile Shell 3, ou :
+Sur un Librem 5, Phosh démarre par défaut et il n'y a pas d'écran de choix de session. Installez « Changer de bureau » (`selecteur-bureau_*_all.deb`, même version publiée), puis choisissez-y Linux Mobile Shell 3. L'appli demande une confirmation dans sa propre fenêtre, sans mot de passe, puis relance l'écran sur le bureau choisi. Ou :
 
 ```sh
 sudo bascule-bureau choisir linux-mobile-shell-3 && sudo systemctl reboot
 ```
 
-Retour à Phosh à tout moment avec `sudo bascule-bureau choisir phosh`, ou depuis l'appli.
+Retour à Phosh à tout moment depuis l'appli, là aussi sans mot de passe, ou avec `sudo bascule-bureau choisir phosh`. Sans mot de passe, l'appli peut seulement faire passer la session ouverte sur l'appareil à un bureau installé sur le système.
 
 - Un `.deb` par architecture (arm64 pour le Librem 5, amd64 pour x86). Il contient les moteurs GNOME Shell 43 et 48 et garde celui qui tourne sur le système (PureOS 11 ou PureOS 12 « Dawn »).
 - Il ajoute une session à part, « Linux Mobile Shell 3 » : Phosh n'est ni remplacé ni modifié.
@@ -218,6 +219,7 @@ Voir la liste plus haut. La documentation des dossiers est en français.
 - « Verrouiller » demande GDM. Derrière Phosh, `linux-mobile-shell-3-verrou.service` le garde en arrière-plan.
 - Sur Fedora et postmarketOS, le verrouillage a été essayé avec GDM seulement.
 - Sur Fedora, une icône déplacée revient parfois à sa place.
+- Juste après un changement de bureau, les cartes SD et clés USB se montent seules dès que le service de disques du système répond. Un partage réseau bloqué à l'ouverture de session peut retarder ce moment (60 s vu sur le Librem 5) ; l'interface, elle, ne l'attend pas.
 
 ### Licence
 

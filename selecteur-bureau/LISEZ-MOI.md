@@ -9,10 +9,15 @@ et en un toucher fait de celui choisi le bureau lancé par défaut. Aucun bureau
 - `selecteur-bureau` : l'appli graphique (Python 3 + GTK 3). Toucher un bureau le rend par défaut ;
   l'interrupteur « Basculer tout de suite » (activé par défaut) relance l'écran aussitôt.
 - `bascule-bureau` : la commande qui fait le travail (sh POSIX, marche aussi sous busybox).
-  L'appli l'appelle via `pkexec` : un mot de passe est demandé une fois.
-- `org.local.bascule-bureau.policy` : autorisation polkit.
+- `bascule-bureau-choisir` : la seule action permise sans mot de passe (depuis la 0.3.0). Elle
+  n'accepte qu'un bureau installé, tel que `bascule-bureau liste` le donne, et `--maintenant` ;
+  rien d'autre (pas d'autre utilisateur, pas d'autre commande). L'appli l'appelle via `pkexec`.
+- `org.local.bascule-bureau.policy` : autorisations polkit. `io.github.alfly_alyx.bascule-bureau.choisir`
+  est accordée sans mot de passe à la session ouverte sur l'appareil ; à distance ou depuis une
+  session inactive, le mot de passe administrateur reste demandé. Le reste de `bascule-bureau`
+  demande toujours le mot de passe.
 - `selecteur-bureau.desktop` : entrée « Changer de bureau » dans le menu des applis.
-- `selecteur-bureau_<version>_all.deb`, construit par `construire-deb.py` : `sudo apt install ./selecteur-bureau_0.2.1_all.deb`.
+- `selecteur-bureau_<version>_all.deb`, construit par `construire-deb.py` : `sudo apt install ./selecteur-bureau_0.3.1_all.deb`.
 - `installer.sh` / `desinstaller.sh` : installation dans `/usr/local` (`sudo sh installer.sh`).
 
 ## Commande
@@ -66,3 +71,16 @@ Le réglage de `phosh.service` s'appelle maintenant `zz-bascule-bureau.conf`. Il
 (essai temporaire de la maquette, dans `/run`), qui faisait refuser le choix sur le Librem 5. La mise à jour renomme l'ancien réglage.
 Essayé sur la VM PureOS ARM64 : mise à jour avec la maquette choisie (bureau conservé), choix de la maquette puis de Phosh
 pendant un essai, désinstallation. Tout est passé.
+
+## Version 0.3.1 (24/12/2026)
+- Plus de fenêtre de mot de passe : toucher un bureau ouvre une confirmation dans l'appli,
+  « Passer à <bureau> ? Les applis ouvertes seront fermées. », avec Annuler et Changer. Pendant une
+  bascule immédiate, la carte affiche « Passage à <bureau>… » jusqu'à la relance de l'écran.
+  La carte suit le thème GTK (clair ou sombre) : même rendu sous GNOME Shell, Phosh ou un autre bureau.
+- Nouvelle icône : deux téléphones avec deux interfaces différentes et deux flèches. L'ancienne
+  utilisait un filtre d'ombre que librsvg de PureOS 11 n'affiche pas : elle apparaissait en carré bleu vide.
+- Essais : refus de `bascule-bureau-choisir` vérifiés en VM (sans argument, bureau absent, caractères
+  interdits, option inconnue, trois arguments, sans root). Librem 5 : Linux Mobile Shell 3 → Phosh
+  → Linux Mobile Shell 3 sans aucune demande de mot de passe.
+
+Aperçu : `apercus/confirmation-et-icone.png`.

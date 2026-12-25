@@ -1,0 +1,23 @@
+#!/bin/sh
+# bascule-bureau-choisir : la seule action de bascule-bureau permise sans mot de passe,
+# depuis la session ouverte sur l'appareil (action polkit io.github.alfly_alyx.bascule-bureau.choisir).
+#   pkexec bascule-bureau-choisir <id> [--maintenant]
+# <id> doit etre un bureau installe, tel que « bascule-bureau liste » le donne :
+# rien d'autre n'est accepte (pas d'autre utilisateur, pas d'autre commande).
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+# /usr/libexec/x -> /usr/bin/bascule-bureau ; /usr/local/libexec/x -> /usr/local/bin/...
+BASCULE=${0%/libexec/*}/bin/bascule-bureau
+die() { printf 'bascule-bureau-choisir : %s\n' "$*" >&2; exit 2; }
+
+[ "$(id -u)" -eq 0 ] || die "a lancer avec pkexec."
+[ -x "$BASCULE" ] || die "bascule-bureau introuvable."
+if [ $# -eq 2 ]; then [ "$2" = --maintenant ] || die "option inconnue : $2"
+elif [ $# -ne 1 ]; then die "usage : bascule-bureau-choisir <id> [--maintenant]"; fi
+case $1 in ''|-*|*[!A-Za-z0-9._+-]*) die "nom de bureau refuse : $1" ;; esac
+"$BASCULE" liste | cut -f1 | grep -qxF -- "$1" || die "bureau non installe : $1"
+
+# Pas de refus ecran verrouille : l'utilisateur peut deja fermer sa propre session sans
+# mot de passe, et une session qui garde LockedHint a tort bloquerait la bascule.
+if [ $# -eq 2 ]; then exec "$BASCULE" choisir "$1" --maintenant; fi
+exec "$BASCULE" choisir "$1"

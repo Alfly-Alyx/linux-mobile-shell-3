@@ -3,6 +3,7 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "Lance : sudo sh desinstaller.sh" >&2; exit 1; }
 rm -f /usr/local/bin/bascule-bureau /usr/local/bin/selecteur-bureau \
+      /usr/local/libexec/bascule-bureau-choisir \
       /usr/local/share/applications/selecteur-bureau.desktop \
       /usr/local/share/icons/hicolor/scalable/apps/selecteur-bureau.svg \
       /usr/share/polkit-1/actions/org.local.bascule-bureau.policy

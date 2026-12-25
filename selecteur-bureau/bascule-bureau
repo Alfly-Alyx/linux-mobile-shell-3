@@ -18,7 +18,7 @@
 set -u
 umask 022
 
-VERSION=0.2.1
+VERSION=0.3.1
 ETAT_DIR=/var/lib/bascule-bureau
 DIRS_SESSIONS="/usr/local/share/wayland-sessions /usr/share/wayland-sessions /usr/local/share/xsessions /usr/share/xsessions"
 
